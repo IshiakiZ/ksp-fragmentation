@@ -482,6 +482,7 @@ namespace Fragmentation
                 double pressure = FlightGlobals.getStaticPressure(all[0].at, body);
                 if (pressure > 0) thick = (float)FlightGlobals.getAtmDensity(pressure, FlightGlobals.getExternalTemperature(all[0].at, body), body) / 1.225f;
             }
+            float burnt = dt * Crashes.WarpRate;               // (what burns goes by the game's clock on rails: see Crashes.WarpRate)
             rays = 0;
             flightRays = 0;
             // (by the time the frame took, see FirstTouch: as many as ever at 30 frames a second or more, more at fewer)
@@ -525,7 +526,7 @@ namespace Fragmentation
                 turn = k;
                 b.age += dt;
                 if (b.age > b.life) { changed[b.kind] = true; expired = true; continue; }
-                if (b.fire > 0f) b.fire -= dt;
+                if (b.fire > 0f) b.fire -= burnt;
                 if (b.down)
                 {
                     if (b.life - b.age < 1.5f) changed[b.kind] = true;

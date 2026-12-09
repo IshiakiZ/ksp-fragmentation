@@ -193,7 +193,9 @@ namespace Fragmentation
 
         /// <summary>Every figure Set changes, as it is now, in the words Set takes.</summary>
         static string Words() =>
-            "restitution=" + F(Crashes.Restitution) + " toughness=" + F(Crashes.Toughness) + " bite=" + F(Crashes.Bite) + " bitepaved=" + F(Crashes.BitePaved) + " friction=" + F(Crashes.Friction) +
+            "readcolours=" + (Marks.ReadColours ? 1 : 0) + " seengain=" + F(Ground.SeenGain) + " seensat=" + F(Ground.SeenSaturation) + " dustlight=" + F(Ground.DustLight) +
+            " earthlight=" + F(Ground.EarthLight) + " earthsat=" + F(Ground.EarthSaturation) + " moist=" + F(Marks.MoistTimes) + " crumbled=" + F(Marks.CrumbledTimes) +
+            " restitution=" + F(Crashes.Restitution) + " toughness=" + F(Crashes.Toughness) + " bite=" + F(Crashes.Bite) + " bitepaved=" + F(Crashes.BitePaved) + " friction=" + F(Crashes.Friction) +
             " frictionpaved=" + F(Crashes.FrictionPaved) + " plough=" + F(Crashes.Plough) + " ploughpaved=" + F(Crashes.PloughPaved) + " graze=" + F(Crashes.GrazeFriction) +
             " dust=" + (Crashes.FeedDust ? 1 : 0) + " leaks=" + (Crashes.FeedLeaks ? 1 : 0) + " movers=" + (Crashes.FeedMovers ? 1 : 0) + " trails=" + (Crashes.FeedTrails ? 1 : 0) + " fire=" + (Crashes.FeedFire ? 1 : 0) +
             " ride=" + (Crashes.RideFires ? 1 : 0) + " gouge=" + F(Crashes.Gouge) + " dig=" + F(Crashes.Dig) + " scoop=" + F(Crashes.Scoop) + " anchor=" + F(Crashes.Anchor) + " rolling=" + F(Crashes.Rolling) +
@@ -232,6 +234,14 @@ namespace Fragmentation
         {
             if (asBuilt == null) asBuilt = Words();
             if ((words ?? "").Trim().ToLowerInvariant() == "reset") words = asBuilt;
+            Marks.ReadColours = Num(words, "readcolours", Marks.ReadColours ? 1 : 0) > 0.5f;
+            Ground.SeenGain = Num(words, "seengain", Ground.SeenGain);
+            Ground.SeenSaturation = Num(words, "seensat", Ground.SeenSaturation);
+            Ground.DustLight = Num(words, "dustlight", Ground.DustLight);
+            Ground.EarthLight = Num(words, "earthlight", Ground.EarthLight);
+            Ground.EarthSaturation = Num(words, "earthsat", Ground.EarthSaturation);
+            Marks.MoistTimes = Num(words, "moist", Marks.MoistTimes);
+            Marks.CrumbledTimes = Num(words, "crumbled", Marks.CrumbledTimes);
             Crashes.Restitution = Num(words, "restitution", Crashes.Restitution);
             Crashes.Toughness = Num(words, "toughness", Crashes.Toughness);
             Crashes.Bite = Num(words, "bite", Crashes.Bite);
@@ -1179,6 +1189,361 @@ namespace Fragmentation
                 say.Append(" -> ").Append(Crashes.Paved(c) ? "paving" : "soil").Append(", surface '").Append(Ground.Surface(hit)).Append("' ").Append(Ground.Corners(hit)).Append("\n");
             }
             return say.ToString();
+        }
+
+        /// <summary>
+        /// (Since 2026-11-23.) The colour of the ground under the craft being flown (or at "lat= lon="), as the marks and the dust take
+        /// it: the terrain's vertex colour there, as it looks drawn (Ground.Seen), the earth under it and the dust's shade and warm, beside
+        /// those set by hand; and what the terrain there is drawn with, for setting Ground.Seen.
+        /// </summary>
+        public static string Colours(string words)
+        {
+            Vessel v = FlightGlobals.ActiveVessel;
+            CelestialBody body = v != null ? v.mainBody : FlightGlobals.currentMainBody;
+            if (body == null) return "no body";
+            words = words ?? "";
+            double lat = Num(words, "lat", float.NaN), lon = Num(words, "lon", float.NaN);
+            if (double.IsNaN(lat) || double.IsNaN(lon)) { if (v == null) return "say lat= lon="; lat = body.GetLatitude(v.CoMD); lon = body.GetLongitude(v.CoMD); }
+            double height = body.TerrainAltitude(lat, lon, true);
+            Vector3d top = body.GetWorldSurfacePosition(lat, lon, height + 300.0);
+            Vector3 up = (Vector3)FlightGlobals.getUpAxis(body, top);
+            RaycastHit[] hits = Physics.RaycastAll((Vector3)top, -up, 600f, 1 << 15, QueryTriggerInteraction.Ignore);
+            Array.Sort(hits, (a, b) => a.distance.CompareTo(b.distance));
+            Ground.Kind kind = Ground.KindAt(body, lat, lon);
+            string biome = "";
+            try { biome = ScienceUtil.GetExperimentBiome(body, lat, lon) ?? ""; } catch (Exception) { }
+            var say = new StringBuilder();
+            say.Append(body.bodyName).Append(" ").Append(lat.ToString("F4", CultureInfo.InvariantCulture)).Append(", ").Append(lon.ToString("F4", CultureInfo.InvariantCulture))
+               .Append(" (").Append(biome).Append(", ").Append(kind).Append("): ").Append(hits.Length).Append(" hits").Append("\n");
+            foreach (RaycastHit hit in hits)
+            {
+                Collider c = hit.collider;
+                if (c == null) continue;
+                say.Append("  ").Append(c.GetType().Name).Append(" '").Append(c.name).Append("'");
+                PQ quad = c.GetComponent<PQ>();
+                if (quad != null)
+                {
+                    MeshRenderer r = quad.meshRenderer;
+                    Material m = r != null ? r.sharedMaterial : null;
+                    say.Append(", a terrain quad (subdivision ").Append(quad.subdivision).Append("), drawn: ").Append(r != null && r.enabled && r.gameObject.activeInHierarchy ? "yes" : "no")
+                       .Append(", with ").Append(m != null ? m.name + " (" + (m.shader != null ? m.shader.name : "no shader") + ")" : "nothing");
+                }
+                if (Ground.TerrainColour(hit, out Color vertex))
+                {
+                    Vector2 gs = Ground.SeenOn(body, Ground.DrawnWith(hit));
+                    Color seen = Ground.Seen(vertex, gs);
+                    Color earth = Ground.EarthUnder(seen, kind, Marks.TableSoil(body, kind));
+                    Ground.Dust(earth, out float shade, out float warm);
+                    Ground.Feel feel = Ground.FeelOf(kind);
+                    say.Append("\n    vertex colour ").Append(Rgb(vertex)).Append(", seen at gain ").Append(F(gs.x)).Append(" saturation ").Append(F(gs.y)).Append(": ").Append(Rgb(seen)).Append(Ground.Green(seen) ? " (green)" : "")
+                       .Append(", the earth under it ").Append(Rgb(earth)).Append(", dust shade ").Append(shade.ToString("F2", CultureInfo.InvariantCulture)).Append(" warm ").Append(warm.ToString("F2", CultureInfo.InvariantCulture))
+                       .Append("\n    set by hand: the top ").Append(Rgb(Marks.TableGrass(body, kind))).Append(", the earth ").Append(Rgb(Marks.TableSoil(body, kind)))
+                       .Append(", dust shade ").Append(feel.Shade.ToString("F2", CultureInfo.InvariantCulture)).Append(" warm ").Append(feel.Warm.ToString("F2", CultureInfo.InvariantCulture));
+                }
+                say.Append("\n");
+            }
+            PQS pqs = body.pqsController;
+            Material surface = pqs != null ? pqs.surfaceMaterial : null;
+            say.Append("the world's terrain material: ").Append(surface != null ? surface.name + " (" + (surface.shader != null ? surface.shader.name : "no shader") + ")" : "none");
+            return say.ToString();
+        }
+
+        static string Rgb(Color c) => c.r.ToString("F3", CultureInfo.InvariantCulture) + " " + c.g.ToString("F3", CultureInfo.InvariantCulture) + " " + c.b.ToString("F3", CultureInfo.InvariantCulture);
+
+        /// <summary>
+        /// (Since 2026-11-23.) Patches of one colour each laid flat on the ground east of the craft being flown (Marks.Swatch), drawn as the
+        /// earth is, for setting how the terrain's colours look drawn: "east=6 size=3 gain= step=0.15 sat=" lays, west to east, the top as
+        /// set by hand, then the terrain's own colour under each patch as seen at gain less step, gain, and gain and step (saturation sat;
+        /// gain and saturation the world's own unless said: Ground.SeenOn). The patch that cannot be told from the ground round it is
+        /// right. "clear": every patch taken up. (Calibrate measures it on the screen.)
+        /// </summary>
+        public static string Swatch(string words)
+        {
+            words = words ?? "";
+            if (words.Trim().ToLowerInvariant() == "clear") return Marks.ClearSwatches() + " patches taken up";
+            Vessel v = FlightGlobals.ActiveVessel;
+            if (v == null) return "nothing is being flown";
+            CelestialBody body = v.mainBody;
+            Vector3 up = (Vector3)FlightGlobals.getUpAxis(body, v.CoMD);
+            Vector3 east = Vector3.Cross(up, (Vector3)body.transform.up).normalized, north = Vector3.Cross(east, up).normalized;
+            Vector2 own = Ground.SeenOn(body, null);
+            float size = Num(words, "size", 3f), gain = Num(words, "gain", own.x), step = Num(words, "step", 0.15f), sat = Num(words, "sat", own.y);
+            Vector3 from = v.CoM + east * Num(words, "east", 6f) + north * Num(words, "north", 0f);
+            var say = new StringBuilder();
+            for (int k = 0; k < 4; k++)
+            {
+                Vector3 at = from + east * (k * size * 1.25f);
+                // (on the ground there, however high the craft is)
+                if (!Physics.Raycast(at + up * 100f, -up, out RaycastHit hit, 3000f, 1 << 15, QueryTriggerInteraction.Ignore)) { say.Append(k).Append(": no ground; "); continue; }
+                at = hit.point;
+                Color colour;
+                string what;
+                if (k == 0)
+                {
+                    Ground.Kind kind = Ground.KindAt(body, body.GetLatitude((Vector3d)at), body.GetLongitude((Vector3d)at));
+                    colour = Marks.TableGrass(body, kind);
+                    what = "set by hand (" + kind + ")";
+                }
+                else
+                {
+                    if (!Ground.TerrainColour(hit, out Color vertex)) { say.Append(k).Append(": not the terrain's (").Append(hit.collider != null ? hit.collider.name : "?").Append("); "); continue; }
+                    float g = gain + (k - 2) * step;
+                    colour = Ground.Seen(vertex, new Vector2(g, sat));
+                    what = "gain " + F(g) + " of " + Rgb(vertex);
+                }
+                bool laid = Marks.Swatch(at, hit.normal, size, colour);
+                say.Append(k).Append(": ").Append(what).Append(" = ").Append(Rgb(colour)).Append(laid ? "" : " (not laid)").Append("; ");
+            }
+            return say.ToString();
+        }
+
+        // ---- how the terrain's colours look drawn, measured on the screen (since 2026-11-23)
+
+        sealed class Patch { public Vector3 at, east, north, normal; public float size, gain; public Color vertex, laid, shown, ground; public int shownN, groundN; }
+        static readonly List<Patch> patches = new List<Patch>();
+        static string measured = "nothing measured yet", laidWhere = "";
+        static float laidSaturation = 1f;
+
+        /// <summary>
+        /// (Since 2026-11-23.) How the terrain's colours look drawn, measured on the screen, for Ground.SeenOn. "lay east=-7 size=2.5
+        /// gains=0.3/0.4/0.5/0.65/0.85 sat=1" lays patches in a row from south to north (east=-7: 7 m west of the craft being flown,
+        /// between it and a camera looking east at it), each in the terrain's own colour under it at one gain (Marks.Swatch: drawn as the
+        /// earth of a scar is). "measure": the next frame drawn is read, each patch and the ground east and west of it. "said": what was
+        /// read, and the gain that cannot be told from the ground, between the patch darker and the patch lighter than the ground beside
+        /// each, with the saturation that matches the ground there. (The camera should look down on the row from not far off, and nothing
+        /// else lie on it: the craft's shadow, a cloud's.)
+        /// </summary>
+        public static string Calibrate(string words)
+        {
+            words = (words ?? "").Trim();
+            string first = words.Split(' ')[0].ToLowerInvariant();
+            if (first == "said") return measured;
+            if (first == "measure")
+            {
+                if (patches.Count == 0) return "lay the patches first";
+                readScar = false;
+                measured = "(being read)";
+                new GameObject("Fragmentation screen reader").AddComponent<ScreenReader>();
+                return "read at the end of this frame: ask with said";
+            }
+            if (first == "scar")
+            {
+                if (!Marks.ScarRows(scarRows)) return "no scar on soil to read";
+                readScar = true;
+                measured = "(being read)";
+                new GameObject("Fragmentation screen reader").AddComponent<ScreenReader>();
+                return "the newest scar read at the end of this frame (" + scarRows.Count + " places along it): ask with said";
+            }
+            if (first != "lay") return "lay ..., measure, scar or said";
+            Vessel v = FlightGlobals.ActiveVessel;
+            if (v == null) return "nothing is being flown";
+            CelestialBody body = v.mainBody;
+            Marks.ClearSwatches();
+            patches.Clear();
+            var gains = new List<float>();
+            foreach (string g in Word(words, "gains").Split(new[] { '/' }, StringSplitOptions.RemoveEmptyEntries))
+                if (float.TryParse(g, NumberStyles.Float, CultureInfo.InvariantCulture, out float value) && value > 0f) gains.Add(value);
+            if (gains.Count == 0) gains.AddRange(new[] { 0.3f, 0.4f, 0.5f, 0.65f, 0.85f });
+            // (or patches of colours given, "colours=0.3:0.25:0.2/0.25:0.2:0.15", to see how each is drawn beside the ground: numbered in
+            // place of the gains)
+            var colours = new List<Color>();
+            foreach (string c in Word(words, "colours").Split(new[] { '/' }, StringSplitOptions.RemoveEmptyEntries))
+            {
+                string[] rgb = c.Split(':');
+                if (rgb.Length == 3 && float.TryParse(rgb[0], NumberStyles.Float, CultureInfo.InvariantCulture, out float cr) && float.TryParse(rgb[1], NumberStyles.Float, CultureInfo.InvariantCulture, out float cg)
+                    && float.TryParse(rgb[2], NumberStyles.Float, CultureInfo.InvariantCulture, out float cb)) colours.Add(new Color(cr, cg, cb, 1f));
+            }
+            if (colours.Count > 0) { gains.Clear(); for (int k = 0; k < colours.Count; k++) gains.Add(k + 1); }
+            Vector3 up = (Vector3)FlightGlobals.getUpAxis(body, v.CoMD);
+            Vector3 east = Vector3.Cross(up, (Vector3)body.transform.up).normalized, north = Vector3.Cross(east, up).normalized;
+            float size = Num(words, "size", 2.5f), spacing = size * 1.5f;
+            laidSaturation = Num(words, "sat", 1f);
+            Vector3 from = v.CoM + east * Num(words, "east", -7f) + north * Num(words, "north", 0f);
+            var say = new StringBuilder();
+            Material drawn = null;
+            for (int k = 0; k < gains.Count; k++)
+            {
+                Vector3 at = from + north * ((k - (gains.Count - 1) * 0.5f) * spacing);
+                if (!Physics.Raycast(at + up * 100f, -up, out RaycastHit hit, 3000f, 1 << 15, QueryTriggerInteraction.Ignore)) { say.Append(k).Append(": no ground; "); continue; }
+                if (!Ground.TerrainColour(hit, out Color vertex)) { say.Append(k).Append(": not the terrain's (").Append(hit.collider != null ? hit.collider.name : "?").Append("); "); continue; }
+                if (drawn == null) drawn = Ground.DrawnWith(hit);
+                Color colour = colours.Count > 0 ? colours[k] : Ground.Seen(vertex, new Vector2(gains[k], laidSaturation));
+                if (!Marks.Swatch(hit.point, hit.normal, size, colour, east)) { say.Append(k).Append(": not laid; "); continue; }
+                Vector3 e = Vector3.ProjectOnPlane(east, hit.normal).normalized;
+                patches.Add(new Patch { at = hit.point, normal = hit.normal, east = e, north = Vector3.Cross(e, hit.normal).normalized, size = size, gain = gains[k], vertex = vertex, laid = colour });
+                say.Append(k).Append(": gain ").Append(F(gains[k])).Append(" of ").Append(Rgb(vertex)).Append("; ");
+            }
+            double lat = body.GetLatitude(v.CoMD), lon = body.GetLongitude(v.CoMD);
+            string biome = "";
+            try { biome = ScienceUtil.GetExperimentBiome(body, lat, lon) ?? ""; } catch (Exception) { }
+            Vector2 own = Ground.SeenOn(body, drawn);
+            laidWhere = body.bodyName + " " + lat.ToString("F3", CultureInfo.InvariantCulture) + ", " + lon.ToString("F3", CultureInfo.InvariantCulture) + " (" + biome + ", " + Ground.KindAt(body, lat, lon)
+                + "), drawn with " + (drawn != null ? drawn.name + " (" + (drawn.shader != null ? drawn.shader.name : "no shader") + ")" : "?") + "; the world's own now: gain " + F(own.x) + " saturation " + F(own.y);
+            return say.Append(laidWhere).ToString();
+        }
+
+        /// <summary>Reads the screen at the end of the frame it was made in, for Calibrate, and goes.</summary>
+        sealed class ScreenReader : MonoBehaviour
+        {
+            System.Collections.IEnumerator Start()
+            {
+                yield return new WaitForEndOfFrame();
+                Texture2D shot = null;
+                try
+                {
+                    shot = new Texture2D(Screen.width, Screen.height, TextureFormat.RGB24, false);
+                    shot.ReadPixels(new Rect(0, 0, Screen.width, Screen.height), 0, 0, false);
+                    measured = readScar ? MeasuredScar(shot) : Measured(shot);
+                }
+                catch (Exception e) { measured = "the screen could not be read: " + e.Message; }
+                finally
+                {
+                    if (shot != null) Destroy(shot);
+                    Destroy(gameObject);
+                }
+            }
+        }
+
+        static string Measured(Texture2D shot)
+        {
+            Camera cam = FlightCamera.fetch != null ? FlightCamera.fetch.mainCamera : Camera.main;
+            if (cam == null) return "no camera";
+            int w = shot.width, h = shot.height;
+            Color32[] px = shot.GetPixels32();
+            var say = new StringBuilder();
+            say.Append(laidWhere).Append("\nthe screen ").Append(w).Append(" x ").Append(h).Append(", read through ").Append(cam.name).Append(" (").Append(cam.pixelWidth).Append(" x ").Append(cam.pixelHeight).Append(")\n");
+            var seen = new List<Patch>();
+            foreach (Patch p in patches)
+            {
+                p.shown = Mean(cam, px, w, h, p, true, out p.shownN);
+                p.ground = Mean(cam, px, w, h, p, false, out p.groundN);
+                say.Append("  gain ").Append(F(p.gain)).Append(": the patch ").Append(Rgb255(p.shown)).Append(" (").Append(p.shownN).Append(" points, laid ").Append(Rgb(p.laid)).Append("), the ground beside it ").Append(Rgb255(p.ground))
+                   .Append(" (").Append(p.groundN).Append("), lighter by ").Append(((Ground.Luminance(p.shown) - Ground.Luminance(p.ground)) * 255f).ToString("F1", CultureInfo.InvariantCulture)).Append("\n");
+                if (p.shownN >= 8 && p.groundN >= 8) seen.Add(p);
+            }
+            seen.Sort((a, b) => a.gain.CompareTo(b.gain));
+            if (seen.Count < 2) return say.Append("too few patches seen: the camera should look down on the row").ToString();
+            // (how much lighter each patch looks than the ground beside it: the gain where that is nothing, between the two either side)
+            var lighter = new float[seen.Count];
+            for (int k = 0; k < seen.Count; k++) lighter[k] = Ground.Luminance(seen[k].shown) - Ground.Luminance(seen[k].ground);
+            int at = -1;
+            for (int k = 0; k + 1 < seen.Count; k++) if (lighter[k] <= 0f && lighter[k + 1] >= 0f && lighter[k + 1] > lighter[k]) { at = k; break; }
+            string how;
+            if (at >= 0) how = "between the patches at " + F(seen[at].gain) + " and " + F(seen[at + 1].gain);
+            else
+            {
+                // (every patch lighter, or every one darker: on along the nearest two, to lay them again round it)
+                at = lighter[0] > 0f ? 0 : seen.Count - 2;
+                how = "beyond the patches (" + (lighter[0] > 0f ? "every one lighter" : "every one darker") + " than the ground): lay them again round it";
+            }
+            float d = lighter[at + 1] - lighter[at];
+            if (Mathf.Abs(d) < 1e-5f) return say.Append("the patches all look alike: nothing found").ToString();
+            float t = -lighter[at] / d, gain = Mathf.LerpUnclamped(seen[at].gain, seen[at + 1].gain, t);
+            Color patch = Color.LerpUnclamped(seen[at].shown, seen[at + 1].shown, t), ground = Color.LerpUnclamped(seen[at].ground, seen[at + 1].ground, t);
+            // (its saturation: how much of the patch's own colour apart from its grey the ground's is, and how far apart their hues are)
+            Vector3 cp = Chroma(patch), cg = Chroma(ground);
+            float saturation = cp.sqrMagnitude > 1e-7f ? Vector3.Dot(cg, cp) / cp.sqrMagnitude : float.NaN;
+            float off = !float.IsNaN(saturation) && cg.sqrMagnitude > 1e-7f ? (cg - cp * saturation).magnitude / cg.magnitude : 0f;
+            say.Append("the gain that cannot be told from the ground: ").Append(gain.ToString("F3", CultureInfo.InvariantCulture)).Append(", ").Append(how)
+               .Append("; the saturation that matches it there: ").Append(float.IsNaN(saturation) ? "(the patches grey)" : (saturation * laidSaturation).ToString("F2", CultureInfo.InvariantCulture))
+               .Append(", the hue still apart by ").Append(Mathf.RoundToInt(off * 100f)).Append("% of the ground's colour");
+            return say.ToString();
+        }
+
+        static bool readScar;
+        static readonly List<Vector3[]> scarRows = new List<Vector3[]>();
+
+        /// <summary>
+        /// (Since 2026-11-23.) The newest scar as drawn on the screen: its floor (the middle half of the gouge), its lips' crests, and the
+        /// ground either side beyond the earth thrown on it (three half-widths out), each the mean of the pixels about those places; and
+        /// how light the floor and the lips are beside the ground.
+        /// </summary>
+        static string MeasuredScar(Texture2D shot)
+        {
+            Camera cam = FlightCamera.fetch != null ? FlightCamera.fetch.mainCamera : Camera.main;
+            if (cam == null) return "no camera";
+            int w = shot.width, h = shot.height;
+            Color32[] px = shot.GetPixels32();
+            float sx = w / (float)Mathf.Max(1, cam.pixelWidth), sy = h / (float)Mathf.Max(1, cam.pixelHeight);
+            var floor = new float[4];
+            var lips = new float[4];
+            var ground = new float[4];
+            foreach (Vector3[] row in scarRows)
+            {
+                // (Marks.across: columns 4 to 8 the floor, 2 and 10 the lips' crests, 0 and 12 the scattered earth's outer edge)
+                Vector3 mid = row[6];
+                for (int k = 5; k <= 7; k++) AddSeen(cam, px, w, h, sx, sy, row[k], floor);
+                AddSeen(cam, px, w, h, sx, sy, row[2], lips); AddSeen(cam, px, w, h, sx, sy, row[3], lips);
+                AddSeen(cam, px, w, h, sx, sy, row[9], lips); AddSeen(cam, px, w, h, sx, sy, row[10], lips);
+                AddSeen(cam, px, w, h, sx, sy, mid + (row[0] - mid) * 1.5f, ground);
+                AddSeen(cam, px, w, h, sx, sy, mid + (row[12] - mid) * 1.5f, ground);
+            }
+            if (floor[3] < 9f || ground[3] < 9f) return "the scar is not on the screen (" + floor[3] + " pixels of its floor seen, " + ground[3] + " of the ground)";
+            Color f = MeanSeen(floor), l = MeanSeen(lips), g = MeanSeen(ground);
+            float gl = Mathf.Max(1e-4f, Ground.Luminance(g));
+            return "the scar's floor " + Rgb255(f) + " (" + floor[3] + " pixels), its lips " + Rgb255(l) + " (" + lips[3] + "), the ground beside it " + Rgb255(g) + " (" + ground[3] + "): the floor "
+                + Mathf.RoundToInt(100f * Ground.Luminance(f) / gl) + "% as light as the ground, the lips " + Mathf.RoundToInt(100f * Ground.Luminance(l) / gl) + "%";
+        }
+
+        /// <summary>The pixels about a place in the world, where it is on the screen, added to a sum (red, green, blue, how many).</summary>
+        static void AddSeen(Camera cam, Color32[] px, int w, int h, float sx, float sy, Vector3 at, float[] sum)
+        {
+            Vector3 s = cam.WorldToScreenPoint(at);
+            if (s.z <= 0f) return;
+            int x = Mathf.RoundToInt(s.x * sx), y = Mathf.RoundToInt(s.y * sy);
+            if (x < 1 || y < 1 || x >= w - 1 || y >= h - 1) return;
+            for (int dy = -1; dy <= 1; dy++)
+                for (int dx = -1; dx <= 1; dx++)
+                {
+                    Color32 c = px[(y + dy) * w + x + dx];
+                    // (the bars over and under a wider picture are black)
+                    if (c.r + c.g + c.b == 0) continue;
+                    sum[0] += c.r; sum[1] += c.g; sum[2] += c.b; sum[3]++;
+                }
+        }
+
+        static Color MeanSeen(float[] sum) => sum[3] <= 0f ? Color.black : new Color(sum[0] / sum[3] / 255f, sum[1] / sum[3] / 255f, sum[2] / sum[3] / 255f, 1f);
+
+        /// <summary>(Since 2026-11-23.) Every picture of earth painted again as it would be now, after Set: see Marks.Repaint.</summary>
+        public static string Repaint(string words) => Marks.Repaint() + " pictures of earth painted again";
+
+        static Vector3 Chroma(Color c)
+        {
+            float l = Ground.Luminance(c);
+            return new Vector3(c.r - l, c.g - l, c.b - l);
+        }
+
+        static string Rgb255(Color c) => Mathf.RoundToInt(c.r * 255f) + " " + Mathf.RoundToInt(c.g * 255f) + " " + Mathf.RoundToInt(c.b * 255f);
+
+        /// <summary>The mean colour on the screen of a patch (inside), or of the ground east and west of it, and at how many points it was seen.</summary>
+        static Color Mean(Camera cam, Color32[] px, int w, int h, Patch p, bool inside, out int points)
+        {
+            points = 0;
+            int pixels = 0;
+            float r = 0f, g = 0f, b = 0f;
+            float sx = w / (float)Mathf.Max(1, cam.pixelWidth), sy = h / (float)Mathf.Max(1, cam.pixelHeight);
+            for (int i = 0; i < (inside ? 7 : 8); i++)
+                for (int j = 0; j < 7; j++)
+                {
+                    Vector3 at = p.at + p.north * ((-0.3f + 0.1f * j) * p.size);
+                    // (inside: across its middle; outside: from 0.8 to 1.1 of its width east and west of its middle, clear of its corners)
+                    at += inside ? p.east * ((-0.3f + 0.1f * i) * p.size) : p.east * ((i < 4 ? -1f : 1f) * (0.8f + 0.1f * (i % 4)) * p.size);
+                    Vector3 s = cam.WorldToScreenPoint(at + p.normal * 0.03f);
+                    if (s.z <= 0f) continue;
+                    int x = Mathf.RoundToInt(s.x * sx), y = Mathf.RoundToInt(s.y * sy);
+                    if (x < 1 || y < 1 || x >= w - 1 || y >= h - 1) continue;
+                    int before = pixels;
+                    for (int dy = -1; dy <= 1; dy++)
+                        for (int dx = -1; dx <= 1; dx++)
+                        {
+                            Color32 c = px[(y + dy) * w + x + dx];
+                            // (the bars over and under a wider picture are black)
+                            if (c.r + c.g + c.b == 0) continue;
+                            r += c.r; g += c.g; b += c.b; pixels++;
+                        }
+                    if (pixels > before) points++;
+                }
+            return pixels == 0 ? Color.black : new Color(r / pixels / 255f, g / pixels / 255f, b / pixels / 255f, 1f);
         }
 
         /// <summary>What the space centre's ground masks say under the craft being flown (see Ground.Masks).</summary>

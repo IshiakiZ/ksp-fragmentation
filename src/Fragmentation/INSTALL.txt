@@ -12,7 +12,10 @@ From 0.3.0: crashes heard, the ground as the world has it (snow, sand, ice, rock
 fuel that stains the ground and burns as a pool, strikes on the sea, and wrecks kept in
 the save. From 0.5.0: cockpits and pods break up too, as strong as a capsule of their
 weight; one crushed in, torn open or burst by its own fuel goes to pieces, and its crew
-with it, as the game kills a crew.
+with it, as the game kills a crew. From 0.8.0: the scar, its clods and the dust in the
+ground's own colour; nothing but solid propellant burns on where there is no air to burn
+in (Duna, Eve, the Mun, high up); what burns goes by the game's clock in time warp; and
+the pieces a burst throws keep the speed the wreck had.
 
 INSTALL
   This mod needs Keystone 0.11 or later, the base it stands on, which is a separate download:
@@ -36,14 +39,27 @@ GOOD TO KNOW
   parts' crash tolerance is raised (other mods that show it will show a very large number):
   the mod decides itself what a blow does. A craft that touches down within its parts'
   tolerances is not hurt, as in the game. A part striking the sea takes a blow from the
-water it throws up (broadside nearly as on soil, nose first far less). A torn part
+  water it throws up (broadside nearly as on soil, nose first far less). A torn part
   is drawn by this mod in place of the game's own drawing of it while the flight lasts.
+  With Volumetric Explosions 0.13 or later on Windows, its simulated air works the fire and
+  smoke out in windows: blocks of air round each explosion and a rocket's exhaust. It makes
+  none where the air is thinner than 1 kPa. Outside the windows a burning pool and the
+  wreck's fire are that mod's particles, and the smoke of the pieces and the dust of a
+  slide are not drawn; the leaks are its particles everywhere.
 
 WHERE IT WORKS
-  Made and tried on a Mac, and tried on Windows 11 (0.2.2, with Volumetric Explosions 0.6.3:
-  rockets let fall by the pad and thrown at a wall; 0.4.0's cheaper crashes and wrecks moving
-  further off); what 0.5.0 adds (cabins) has been run on the Mac only so far. It has no shader of its own. The fire and smoke are Volumetric
-  Explosions', drawn by that mod's shaders (for OpenGL on a Mac or Linux, built for
-  Direct3D on Windows). Nobody has run it on Linux yet.
+  Made and tried on Windows 11 (Direct3D 11) since 0.6.0: 0.7.0 played through on its
+  release build, and 0.8.0 run with Volumetric Explosions' simulated air, on an NVIDIA RTX
+  4080 SUPER at 1280 x 720 (not on a laptop or any other card). Tried on a Mac up to 0.5.0.
+  It has no shader of its own. The fire and smoke are Volumetric Explosions': worked out
+  as moving air (its simulated air) on Windows with the game's Direct3D 11; on OpenGL (a
+  Mac, Linux, or a Windows game started with -force-glcore) and on a card that cannot run
+  it, drawn as that mod's particles, as its 0.12.0 did, which is untried with this version.
+  Nobody has run it on Linux yet.
+
+FEEDBACK
+  Keystone 0.12.0 or later has a Send feedback button at the foot of its window's list (and
+  Feedback on this mod's page there): it sends a bug, an idea or a question straight to
+  the author. Or open an issue at the address below.
 
 Everything else: https://github.com/IshiakiZ/ksp-fragmentation

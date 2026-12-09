@@ -24,6 +24,9 @@ namespace Fragmentation
         // ---- what the ground under it is (since 0.3.0: see Ground.KindAt), looked up twice a second
         public Ground.Feel feel = Ground.Soft;
         public float feelAt = -10f;
+        // ---- (since 2026-11-23) the dust it raises in the colour of the ground under it (see Ground.Dust), looked at as the ground is
+        public bool dustKnown;
+        public float dustShade, dustWarm;
         public string name = "";
         // ---- its fire, after a tank went up on it: where (on which part, in that part's axes), how big, and until when
         public Part firePart;
@@ -44,6 +47,7 @@ namespace Fragmentation
         public Vector3 local, dir;           // where the hole is and which way it faces, in the part's own axes
         public float began, until;
         public bool lit;
+        public bool pools;                   // (since 2026-11-30) whether what has run out and lies on the ground goes on burning there, if it is lit: see Breathes
         public float flow;                   // tonnes a second, last step
         public double had;                   // kilograms of propellant when it split
         public int tint;                     // the fire's colours, as the explosions mod has them: 0 fuel, 1 solid propellant, 2 monopropellant
@@ -171,7 +175,16 @@ namespace Fragmentation
             CelestialBody body = w.vessel != null ? w.vessel.mainBody : FlightGlobals.currentMainBody;
             if (body == null) return w.feel;
             Vector3d world = (Vector3d)at;
-            w.feel = Ground.FeelOf(Ground.KindAt(body, body.GetLatitude(world), body.GetLongitude(world)));
+            Ground.Kind kind = Ground.KindAt(body, body.GetLatitude(world), body.GetLongitude(world));
+            w.feel = Ground.FeelOf(kind);
+            // (since 2026-11-23: the dust it raises in the ground's own colour, as the terrain is drawn there; its kind's own where that
+            // cannot be read, as on the space centre's lawns)
+            w.dustKnown = false;
+            if (Marks.ReadColours && Ground.SeenUnder(at, (Vector3)(world - body.position).normalized, body, out Color groundSeen))
+            {
+                Ground.Dust(Ground.EarthUnder(groundSeen, kind, Marks.TableSoil(body, kind)), out w.dustShade, out w.dustWarm);
+                w.dustKnown = true;
+            }
             return w.feel;
         }
 
@@ -674,7 +687,7 @@ namespace Fragmentation
                 foreach (Wreck w in stepping) { Step(w, dt, now); Water(w, dt, now); }
                 t = Prof.Now;
                 Leaks(dt, now);
-                Pools(dt);
+                Pools(dt * WarpRate);
                 Prof.Add(Prof.Leaks, t);
                 t = Prof.Now;
                 // (a part going and a part let go each split the craft, which is the game's own heavy work: one of the two a frame at
@@ -738,6 +751,16 @@ namespace Fragmentation
             }
         }
 #endif
+
+        /// <summary>
+        /// (Since 2026-11-30, not released yet: ksp-volumetric-explosions issue 6.) How many seconds of the game's time go by for each of
+        /// Unity's: 1 but on rails, where the game's clock runs at the warp's rate and Unity's does not (physics warp runs Unity's own
+        /// faster). What burns goes by the game's: pools of fuel, burning pieces and bits, and the smoke and the glow of hot ones. Until
+        /// then a wreck's pieces warped past for hours burned on afterwards for as long as if a few seconds had gone by, which by
+        /// Unity's clock they had. (A wreck itself is let go as it goes on rails, and the fire on it ends there, as it always has: see
+        /// OnRails. How long pieces lie about, and what is physics, as leaks are, still goes by Unity's clock.)
+        /// </summary>
+        internal static float WarpRate => TimeWarp.WarpMode == TimeWarp.Modes.HIGH ? Mathf.Max(1f, TimeWarp.CurrentRate) : 1f;
 
         void Update()
         {
@@ -1969,6 +1992,24 @@ namespace Fragmentation
             return kg;
         }
 
+        /// <summary>
+        /// (Since 2026-11-30, not released yet: ksp-volumetric-explosions issue 6.) Whether there is air about a part for things to burn
+        /// in: with oxygen in it, and above 5 kPa (as a leak has always been told). Where there is none (Duna, Eve, the Mun, high up),
+        /// only what has its own oxidiser in it burns: solid propellant, wherever its pieces come down, and fuel for as long as
+        /// its oxidiser is there with it (see BurnsOn). Until then only the leak itself was told so: the pool under it, the
+        /// wreck, its pieces and their shreds all burned there as they do on Kerbin, the wreck for a quarter of a minute and more.
+        /// </summary>
+        static bool Breathes(Part p)
+        {
+            CelestialBody body = p != null && p.vessel != null ? p.vessel.mainBody : null;
+            return body != null && body.atmosphere && body.atmosphereContainsOxygen && p.vessel.staticPressurekPa > 5.0;
+        }
+
+        /// <summary>How long a wreck burns on where a part of it went up (seconds): as given where there is air to burn in, or if it was
+        /// solid propellant; a second and a half to four where what was in it had to burn with its own oxidiser; not at all where it had none.</summary>
+        static float BurnsOn(bool breathes, bool solid, bool oxidiser, float least, float most)
+            => breathes || solid ? Random.Range(least, most) : oxidiser ? Random.Range(1.5f, 4f) : 0f;
+
         static double Mono(Part p)
         {
             double kg = 0;
@@ -2029,8 +2070,7 @@ namespace Fragmentation
             // smashed: see the Research page.)
             float worst = h.hull != null ? Mathf.Clamp01((1f - h.hull.Left) * 3f + h.crushed) : Mathf.Clamp01((h.damage - 0.5f) * 2f);
             leak.until = now + Mathf.Lerp(1.6f, 0.4f, worst) * Random.Range(0.8f, 1.2f);
-            CelestialBody body = p.vessel != null ? p.vessel.mainBody : null;
-            bool oxygen = body != null && body.atmosphere && body.atmosphereContainsOxygen && p.vessel.staticPressurekPa > 5.0;
+            bool oxygen = Breathes(p);
             bool oxidiser = Oxidiser(p) > 1.0;
             // Whether it catches. In air there is everything it needs, and a crash makes sparks and hot metal enough, more often the harder
             // it was: a slow crash spills its fuel as a pool that a spark may or may not find (a Boeing 777 that came down short at Heathrow
@@ -2045,6 +2085,8 @@ namespace Fragmentation
             // so after the tank splits: there is no leaking first.
             bool hypergolic = BurstByPropellant && Hypergolic(p);
             if (hypergolic) { leak.lit = true; leak.until = now + Random.Range(0.01f, 0.05f); }
+            // (a pool on the ground is fed by the air over it: with no oxygen in that, it goes out, unless what is spilt lights itself)
+            leak.pools = oxygen || hypergolic;
             // What is in it decides how it looks: solid propellant does not run out, it burns through the split, white; monopropellant burns pale and clean.
             double solid = Propellant(p, true), all = Math.Max(1.0, leak.had);
             if (solid > all * 0.5) { leak.lit = true; leak.tint = 1; leak.shade = 0.8f; leak.warm = 0.05f; }
@@ -2069,12 +2111,24 @@ namespace Fragmentation
         /// 5 m for one 2 m across, under thick black smoke that goes on up as a column; burning until the fuel is gone (see
         /// Marks.Burning). Through the explosions mod: without it, nothing burns.
         /// </summary>
+        // (2026-12-05, p129: the fuel burns away here, every physics step; the flame is said once a frame, in Asked (SayPools).
+        // Said every step, a pool's fire was laid as many times over as the frame had steps, its heat and soot summed where the
+        // simulated air lays them: five times in a film of ten frames a second, and not at all in a frame with no step, its
+        // flame blinking out. ksp/build/run_s201, the pad crashes: each pool's flame handed to the picture five times.)
         void Pools(float dt)
         {
             if (!hooked) return;
             for (int k = 0; k < 6; k++)
+                if (!Marks.Burning(k, dt, out Vector3 _, out Vector3 _, out float _, out int _, out float _, out Transform _)) break;
+        }
+
+        /// <summary>Once a frame (Asked): each pool alight, said to the explosions mod as its flame and smoke (Marks.Burning with no time burns nothing).</summary>
+        void SayPools()
+        {
+            if (!hooked) return;
+            for (int k = 0; k < 6; k++)
             {
-                if (!Marks.Burning(k, dt, out Vector3 at, out Vector3 up, out float radius, out int id, out float left, out Transform lies)) break;
+                if (!Marks.Burning(k, 0f, out Vector3 at, out Vector3 up, out float radius, out int id, out float left, out Transform lies)) break;
                 float heat = 0.055f * Mathf.PI * radius * radius * 43000f * 0.7f;
                 float tall = Mathf.Clamp(0.235f * Mathf.Pow(heat, 0.4f) - 2.04f * radius, 1.5f, 40f);
                 // (the flame is worked out in a patch of air held to the ground under it: given nothing to go along with, the explosions
@@ -2113,7 +2167,7 @@ namespace Fragmentation
                 {
                     Vector3 hole = p.transform.TransformPoint(leak.local), up = FlightGlobals.getUpAxis(p.vessel != null ? p.vessel.mainBody : FlightGlobals.currentMainBody, hole);
                     if (Physics.Raycast(hole + up * 0.3f, -up, out RaycastHit below, 40f, 1 << 15, QueryTriggerInteraction.Ignore))
-                        Marks.Spill(leak, below.point, up, (float)(liquid * 1000.0), leak.lit, Paved(below.collider));
+                        Marks.Spill(leak, below.point, up, (float)(liquid * 1000.0), leak.lit && leak.pools, Paved(below.collider));
                 }
                 // and it pushes the craft the other way, as anything let out under pressure does
                 Rigidbody rb = BodyOf(p);
@@ -2154,6 +2208,8 @@ namespace Fragmentation
             // What was in it, and so how fast it throws its pieces out (see BurstBiprop): worked out before what is in it is gone. A full
             // tank of fuel and oxidiser, eight times its dry mass, throws them at some 90 m/s; the same of kerosene alone at under 30.
             int contents = Contents(p, fuel);
+            // (and, while it is all still there, whether it can burn on: see Breathes)
+            bool breathes = Breathes(p), oxidiser = Oxidiser(p) > 1.0;
             bool fuelOnly = BurstByPropellant && contents == FuelOnly;
             float burstSpeed = BurstByPropellant ? BurstSpeedOf(h, contents, fuel) : 0f;
             Burst++;
@@ -2203,7 +2259,7 @@ namespace Fragmentation
             // (the end cap goes off along the axis at a third to three fifths of the petals' speed: it is heavier, and driven by the gas
             // behind it rather than torn off in it)
             spawnCutKick = axisWorld * (BurstByPropellant ? burstSpeed * Random.Range(0.35f, 0.6f) : Random.Range(6f, 16f));
-            spawnHeat = 1f; spawnBurning = solid ? 0.85f : 0.55f; spawnFrom = at; spawnBurstSpeed = burstSpeed;
+            spawnHeat = 1f; spawnBurning = solid ? 0.85f : breathes ? 0.55f : 0f; spawnFrom = at; spawnBurstSpeed = burstSpeed;
             // (the pieces made from here on are this burst's: already thrown by it, they are not pushed by its blast again, below)
             int before = Piece.LastId;
             Spawn(w, h, hull);
@@ -2216,11 +2272,12 @@ namespace Fragmentation
             ShoveCraft(at, R * 1.5f, shove, p.vessel);
             Blasted(at, Mathf.Max(25f, R * 2.2f));
             // The wreck burns on where it went up, and goes on burning as it slides: what spilled is alight in the torn structure.
-            if (w != null)
+            float burnsOn = BurnsOn(breathes, solid, oxidiser, 14f, 26f);
+            if (w != null && burnsOn > 0f)
             {
                 float now = Time.time;
                 if (w.fireUntil < now || R > w.fireBig * 0.8f) { w.firePart = p; w.fireLocal = leak.local; w.fireBegan = now; }
-                w.fireUntil = Mathf.Max(w.fireUntil, now + Random.Range(14f, 26f));
+                w.fireUntil = Mathf.Max(w.fireUntil, now + burnsOn);
                 w.fireBig = Mathf.Max(w.fireBig, R);
             }
             hull.Scorch(at, 0.6f * hull.plan.size);
@@ -2312,6 +2369,8 @@ namespace Fragmentation
             // Solid propellant broken up burns, it does not go off: the boosters of Challenger flew on out of the fireball (see the
             // Research page). So most of it is not in the blast; it goes with the pieces, burning.
             bool solid = burns && Propellant(p, true) > fuel * 0.5;
+            // (what can go on burning where there is no oxygen in the air: see Breathes)
+            bool breathes = Breathes(p), oxidiser = Oxidiser(p) > 1.0;
             // (and fuel with no oxidiser of its own burns as a ball of fire, without the blast of fuel and oxidiser going off together: see FuelBlast)
             bool fuelOnly = BurstByPropellant && burns && Contents(p, fuel) == FuelOnly;
             if (solid && p.Resources != null)
@@ -2343,7 +2402,7 @@ namespace Fragmentation
                     hull.TearAll(dragged ? Torn.Ground : Torn.Broken);
                     // (a cabin whose own propellant has just gone up in it goes as hot as one that burns: the burst was its, a moment ago, in GoUp)
                     bool hot = burns || h.burst;
-                    spawnHeat = hot ? 0.8f : 0f; spawnBurning = hot ? (solid ? 0.85f : 0.4f) : 0f; spawnFrom = p.transform.position; spawnViolence = h.burst ? Mathf.Max(violence, 1.5f) : violence;
+                    spawnHeat = hot ? 0.8f : 0f; spawnBurning = hot ? (solid ? 0.85f : breathes ? 0.4f : 0f) : 0f; spawnFrom = p.transform.position; spawnViolence = h.burst ? Mathf.Max(violence, 1.5f) : violence;
                     made = Spawn(w, h, hull, true);
                     spawnHeat = 0f; spawnBurning = 0f; spawnViolence = 0f;
                     Rigidbody prb = BodyOf(p);
@@ -2390,10 +2449,11 @@ namespace Fragmentation
                 Piece.Blast(at, R * 2.2f, Mathf.Min(30f, 5f + 3f * Mathf.Sqrt(fire / 100f)) * (fuelOnly ? FuelBlast : 1f));
                 ShoveCraft(at, R * 1.5f, Mathf.Min(2f, 0.4f + 0.2f * Mathf.Sqrt(fire / 200f)) * (fuelOnly ? FuelShove : 1f), p.vessel);
                 Blasted(at, Mathf.Max(25f, R * 2.2f));
-                if (w != null)
+                float burnsOn = BurnsOn(breathes, solid, oxidiser, 8f, 16f);
+                if (w != null && burnsOn > 0f)
                 {
                     float now = Time.time;
-                    w.fireUntil = Mathf.Max(w.fireUntil, now + Random.Range(8f, 16f));
+                    w.fireUntil = Mathf.Max(w.fireUntil, now + burnsOn);
                     w.fireBig = Mathf.Max(w.fireBig, R);
                     if (w.firePart == null || w.firePart == p) { w.firePart = p.parent; w.fireLocal = Vector3.zero; w.fireBegan = now; }
                 }

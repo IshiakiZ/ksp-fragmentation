@@ -114,6 +114,163 @@ namespace Fragmentation
             return icy ? Kind.Snow : Kind.Soil;
         }
 
+        // ---- the colour of the ground (since 2026-11-23, not yet released)
+        //
+        // The owner passed on their brother's word: "The colors of the trails from parts dragged in soils from the fragmentation mod
+        // don't always match the actual terrain color". Until then the earth of a scar, the clods it threw and the dust it raised were
+        // each kind of ground's own colour on each world, set by hand (Marks.Soil, Feel.Shade and Feel.Warm): one brown wherever
+        // Kerbin has soil, one tan for all its deserts, one grey for all the Mun. The world's terrain is drawn in the colours the game
+        // gives each corner of its meshes (PQS's vertex colours: the world's own colour maps, its noise and its land classes), under
+        // the terrain shader's detail textures. Those are read where the wreck is, and its earth, clods and dust coloured from them.
+
+        static readonly List<Color> cornerColours = new List<Color>(1200);
+        static readonly List<int> cornerIndices = new List<int>(7200);
+
+        /// <summary>
+        /// The colour the game gave the world's terrain where a ray met it: its mesh's vertex colours, blended over the triangle met.
+        /// False where the ray met something else (the space centre's paving and lawns, a building, a part) or the colours could not
+        /// be read.
+        /// </summary>
+        public static bool TerrainColour(RaycastHit hit, out Color colour)
+        {
+            colour = Color.grey;
+            try
+            {
+                MeshCollider mc = hit.collider as MeshCollider;
+                if (mc == null || hit.triangleIndex < 0 || mc.GetComponent<PQ>() == null) return false;
+                Mesh m = mc.sharedMesh;
+                if (m == null || !m.isReadable) return false;
+                m.GetColors(cornerColours);
+                int n = cornerColours.Count;
+                if (n == 0) return false;
+                m.GetTriangles(cornerIndices, 0);
+                int t = hit.triangleIndex * 3;
+                if (t + 2 >= cornerIndices.Count) return false;
+                int a = cornerIndices[t], b = cornerIndices[t + 1], c = cornerIndices[t + 2];
+                if (a >= n || b >= n || c >= n) return false;
+                Vector3 w = hit.barycentricCoordinate;
+                colour = cornerColours[a] * w.x + cornerColours[b] * w.y + cornerColours[c] * w.z;
+                colour.a = 1f;
+                // (a quad not yet coloured is black)
+                return colour.r + colour.g + colour.b > 0.01f;
+            }
+            catch (Exception) { return false; }
+        }
+
+        /// <summary>
+        /// The terrain's colour under a place as it looks drawn: a look straight down at the terrain's layer (TerrainColour), the colour
+        /// read there as the world's terrain is drawn (SeenOn). False where it is not the terrain's (the space centre's ground, a building).
+        /// </summary>
+        public static bool SeenUnder(Vector3 at, Vector3 up, CelestialBody body, out Color seen)
+        {
+            seen = Color.grey;
+            if (!Physics.Raycast(at + up * 3f, -up, out RaycastHit hit, 12f, 1 << 15, QueryTriggerInteraction.Ignore) || !TerrainColour(hit, out Color vertex)) return false;
+            seen = Seen(vertex, SeenOn(body, DrawnWith(hit)));
+            return true;
+        }
+
+        /// <summary>What the terrain is drawn with where a ray met it: its quad's material (null where it met something else).</summary>
+        public static Material DrawnWith(RaycastHit hit)
+        {
+            PQ quad = hit.collider != null ? hit.collider.GetComponent<PQ>() : null;
+            MeshRenderer r = quad != null ? quad.meshRenderer : null;
+            return r != null ? r.sharedMaterial : null;
+        }
+
+        // (How the terrain's vertex colour looks once drawn, beside the game's own shader that the scars are drawn with: so much
+        // lighter or darker, so much more or less saturated. The terrain's shader takes the vertex colour times its own pictures of
+        // the ground's grain, each world's own, so it is measured on each world: patches laid on the ground in its own colour at
+        // several gains, read on the screen beside the ground round them, and the gain that cannot be told from the ground found
+        // between the patch darker and the patch lighter than it (Tests.Calibrate). A world not measured takes the middle of those
+        // measured. Parallax draws the terrain of the worlds it knows with pictures of its own, so a world it draws is measured apart.)
+        // (Measured on the PC, 2026-11-23, the sun 45 degrees up, the weather held off: Kerbin's grassland 1.12 and its saturation
+        // 1.27, its desert 1.16 and 1.34, its mountains' rock 0.94 and 1.14 (the steep ground's own picture is darker); the Mun's
+        // lowlands 0.63; Minmus's flats 0.84; Duna's midlands 0.85, its colour as it is. Snow at Kerbin's pole could not be told:
+        // the patches lay under the ice's surface as it is drawn. Before these, every world but the Mun took 0.45, and the scars
+        // and the dust on Kerbin came out at under half the ground's brightness.)
+        static readonly Dictionary<string, Vector2> seenOn = new Dictionary<string, Vector2>
+        {
+            // (gain, saturation)
+            { "Kerbin", new Vector2(1.10f, 1.27f) },
+            { "Mun", new Vector2(0.63f, 1f) },
+            { "Minmus", new Vector2(0.84f, 1f) },
+            { "Duna", new Vector2(0.85f, 1f) },
+        };
+        static readonly Vector2 seenElsewhere = new Vector2(0.85f, 1f);
+
+        /// <summary>(For the development build: the gain and the saturation on every world in place of its own; NaN: its own.)</summary>
+        public static float SeenGain = float.NaN, SeenSaturation = float.NaN;
+
+        /// <summary>How the terrain's colours look drawn on a world, drawn with a material (Parallax's or the game's): gain and saturation.</summary>
+        public static Vector2 SeenOn(CelestialBody body, Material drawnWith)
+        {
+            bool parallax = drawnWith != null && drawnWith.shader != null && drawnWith.shader.name.IndexOf("Parallax", StringComparison.OrdinalIgnoreCase) >= 0;
+            string name = body != null ? body.bodyName : "";
+            if (!seenOn.TryGetValue(parallax ? name + " Parallax" : name, out Vector2 gs) && !(parallax && seenOn.TryGetValue("Parallax", out gs))) gs = seenElsewhere;
+            if (!float.IsNaN(SeenGain)) gs.x = SeenGain;
+            if (!float.IsNaN(SeenSaturation)) gs.y = SeenSaturation;
+            return gs;
+        }
+
+        /// <summary>The terrain's colour as it looks once drawn, from its vertex colour: so much more or less saturated, times a gain (SeenOn).</summary>
+        public static Color Seen(Color vertex, Vector2 gainAndSaturation)
+        {
+            float l = Luminance(vertex);
+            Color c = Color.Lerp(new Color(l, l, l), vertex, gainAndSaturation.y) * gainAndSaturation.x;
+            return new Color(Mathf.Clamp01(c.r), Mathf.Clamp01(c.g), Mathf.Clamp01(c.b), 1f);
+        }
+
+        public static float Luminance(Color c) => 0.299f * c.r + 0.587f * c.g + 0.114f * c.b;
+
+        /// <summary>Whether a colour of the ground is growing things: green more than red, and much more than blue.</summary>
+        public static bool Green(Color c) => c.g > c.r * 1.04f && c.g > c.b * 1.2f;
+
+        /// <summary>
+        /// The earth under a ground's top as it is seen, dry: where the top is grass, the world's own soil (the colour of each world's
+        /// earth, as the scars had it until now: Kerbin's brown, Eve's purple), a little greyer, and lighter than the grass (EarthLight);
+        /// anywhere else, the top itself (snow, sand and dust are themselves to the bottom). A scar's floor is moist earth, darker than
+        /// this (Marks.Paint).
+        /// </summary>
+        public static Color EarthUnder(Color top, Kind kind, Color soilOfTheWorld)
+        {
+            switch (kind)
+            {
+                case Kind.Snow: case Kind.Ice: case Kind.Sand: case Kind.Regolith: return top;
+            }
+            if (!Green(top)) return top;
+            float l = Luminance(soilOfTheWorld);
+            Color hue = Color.Lerp(new Color(l, l, l), soilOfTheWorld, EarthSaturation);
+            float want = Luminance(top) * EarthLight, has = Mathf.Max(0.02f, Luminance(hue));
+            Color c = hue * (want / has);
+            return new Color(Mathf.Clamp01(c.r), Mathf.Clamp01(c.g), Mathf.Clamp01(c.b), 1f);
+        }
+
+        // (Bare soil beside grass is as light as the grass in photographs, or lighter: a field's tractor ruts 113 103 74 beside its
+        // grass's 76 94 38 (geograph 8297189), churned mud in sun 115 94 67 (geograph 5560588), read 2026-11-23. Until then the earth
+        // under grass was taken at nine tenths of the grass, and a scar's floor at a little over half of that: on the screen, Kerbin's
+        // grassland with the sun 40 degrees up, the floor came out at 37 22 5 beside the grass's 71 92 30, a third as light. With these
+        // the floor is 97 78 57 to 99 80 58 beside 86 110 39, 86 to 88 percent as light (at 1.3 and 1.4, 85 and 93), the mud's own
+        // colour; with the world's brown as it was set by hand (saturation 0.85), 96 68 39, orange beside the grass.)
+        public static float EarthLight = 1.35f, EarthSaturation = 0.4f;
+
+        /// <summary>
+        /// The dust a wreck raises off this ground, as the explosions mod's trails take it: how light (shade: as light as the earth,
+        /// DustLight), and how brown (warm: from how much less blue than red it is; that mod draws a trail from grey to a light brown,
+        /// and no other hue: Duna's red earth raises a light brown dust, Eve's purple and Minmus's green a grey one).
+        /// </summary>
+        public static void Dust(Color earth, out float shade, out float warm)
+        {
+            float r = Mathf.Max(0.02f, earth.r);
+            warm = Mathf.Clamp01((1f - earth.b / r) / 0.28f);
+            // (the trail's tone is its red; its green and blue a little less the browner it is: the tone that gives it the earth's lightness)
+            float lit = 0.299f + 0.587f * (1f - 0.12f * warm) + 0.114f * (1f - 0.28f * warm);
+            shade = Mathf.Clamp(Luminance(earth) * DustLight / lit, 0.03f, 0.9f);
+        }
+
+        // (how much lighter the dust is drawn than the earth it is raised from: as the shades set by hand had it, on average, against
+        // the earth's colours set by hand for each kind of ground, 0.83 for soil to 1.14 for snow)
+        public static float DustLight = 1f;
+
         // ---- the space centre's lawns
         //
         // The space centre's ground is a few big meshes (one for each section of the runway, one round each building), each drawn with

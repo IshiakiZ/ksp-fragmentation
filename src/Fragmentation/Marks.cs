@@ -62,7 +62,7 @@ namespace Fragmentation
         static CelestialBody body;
         static double lat, lon, alt;
         static Quaternion turned;              // the root's turn against the body's own, kept as the body turns
-        static Material earth, scrape;
+        static Material scrape;
         static readonly Dictionary<object, Furrow> open = new Dictionary<object, Furrow>();
         static float dirtyAt;
 
@@ -99,8 +99,6 @@ namespace Fragmentation
                 body = b;
                 root = new GameObject("Fragmentation marks") { layer = 15 };
                 lat = b.GetLatitude(world); lon = b.GetLongitude(world); alt = b.GetAltitude(world);
-                // (the earth of this place, if it is another's that the marks were last drawn in: none is left that is drawn with it)
-                Recolour();
                 root.transform.position = b.GetWorldSurfacePosition(lat, lon, alt);
                 root.transform.rotation = Quaternion.identity;
                 turned = Quaternion.Inverse(b.transform.rotation);
@@ -168,7 +166,8 @@ namespace Fragmentation
                 f.go.AddComponent<MeshFilter>().sharedMesh = f.mesh = new Mesh { name = "Fragmentation scar" };
                 f.mesh.MarkDynamic();
                 MeshRenderer r = f.go.AddComponent<MeshRenderer>();
-                r.sharedMaterial = paved ? Scrape() : Earth();
+                // (since 2026-11-23: in the colours of the ground where it begins)
+                r.sharedMaterial = paved ? Scrape() : EarthAt(ground, up);
                 r.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
                 r.receiveShadows = true;
                 furrows.Add(f);
@@ -390,7 +389,7 @@ namespace Fragmentation
             bowls.Add(new KeyValuePair<GameObject, float>(go, shallow));
             craterShallow[go] = shallow;
             MeshRenderer r = go.AddComponent<MeshRenderer>();
-            r.sharedMaterial = Earth();
+            r.sharedMaterial = EarthAt(ground, up);
             r.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
             r.receiveShadows = true;
             craters.Add(go);
@@ -590,8 +589,9 @@ namespace Fragmentation
         {
             CelestialBody b = FlightGlobals.currentMainBody;
             if (b != null && body == null) { lat = b.GetLatitude(near); lon = b.GetLongitude(near); }
-            Recolour();
-            Earth();
+            // (since 2026-11-23: in the colours of the ground under the craft, where it is on the terrain)
+            if (b != null) EarthAt(near, (Vector3)(((Vector3d)near - b.position).normalized));
+            else Earth();
             Scrape();
         }
 
@@ -613,22 +613,239 @@ namespace Fragmentation
             open.Remove(key);
             return (furrows.Count - before) + " laid, " + (furrows.Count > 0 ? furrows[furrows.Count - 1].at.Count : 0) + " points";
         }
-#endif
 
-        static Color earthOf;                  // the colour of the soil the earth's picture was made in
+        static readonly List<GameObject> swatches = new List<GameObject>();
 
         /// <summary>
-        /// The earth's picture is in the colour of the soil of one place: where that is no longer the place (another world, another kind of
-        /// country), it is made again in the new one's. Called where nothing is drawn with it (a flight's start, the first mark of a new place).
+        /// (development build) A square patch of one colour laid on the ground, so wide, drawn with the earth's own shader: for setting how
+        /// the terrain's colours look once drawn (Ground.Seen). A patch in the colour the earth takes there should hardly be seen.
         /// </summary>
-        static void Recolour()
+        public static bool Swatch(Vector3 centre, Vector3 up, float size, Color colour) => Swatch(centre, up, size, colour, Vector3.zero);
+
+        /// <summary>(development build) The same, two of its sides along a way (any way, if the way is nothing).</summary>
+        public static bool Swatch(Vector3 centre, Vector3 up, float size, Color colour, Vector3 along)
         {
-            if (earth == null || Soil() == earthOf) return;
-            Texture main = earth.mainTexture, bumps = earth.HasProperty("_BumpMap") ? earth.GetTexture("_BumpMap") : null;
-            Object.Destroy(earth);
+            if (!Under(centre, up, out Vector3 ground, out Vector3 normal)) return false;
+            Anchor(ground);
+            if (root == null) return false;
+            Transform rt = root.transform;
+            Vector3 a = Vector3.ProjectOnPlane(along, normal);
+            if (a.sqrMagnitude < 1e-6f) a = Vector3.Cross(normal, Mathf.Abs(Vector3.Dot(normal, Vector3.up)) < 0.9f ? Vector3.up : Vector3.right);
+            a.Normalize();
+            Vector3 b = Vector3.Cross(normal, a);
+            const int N = 9;
+            var points = new Vector3[N * N];
+            var normals = new Vector3[N * N];
+            var uv = new Vector2[N * N];
+            for (int j = 0; j < N; j++)
+                for (int i = 0; i < N; i++)
+                {
+                    Vector3 p = ground + a * ((i / (float)(N - 1) - 0.5f) * size) + b * ((j / (float)(N - 1) - 0.5f) * size);
+                    if (Under(p, normal, out Vector3 on, out Vector3 _)) p = on;
+                    points[j * N + i] = rt.InverseTransformPoint(p + normal * 0.03f);
+                    normals[j * N + i] = rt.InverseTransformDirection(normal);
+                    uv[j * N + i] = new Vector2(i / (float)(N - 1), j / (float)(N - 1));
+                }
+            var tris = new List<int>();
+            for (int j = 0; j + 1 < N; j++)
+                for (int i = 0; i + 1 < N; i++)
+                {
+                    int k = j * N + i;
+                    tris.Add(k); tris.Add(k + N); tris.Add(k + 1);
+                    tris.Add(k + 1); tris.Add(k + N); tris.Add(k + N + 1);
+                }
+            var mesh = new Mesh { name = "Fragmentation swatch", vertices = points, normals = normals, uv = uv };
+            mesh.SetTriangles(tris, 0);
+            // (the way round the game's lit shaders take it: its face up)
+            if (Vector3.Dot(Vector3.Cross(points[N] - points[0], points[1] - points[0]), rt.InverseTransformDirection(normal)) < 0f)
+            {
+                tris.Reverse();
+                mesh.SetTriangles(tris, 0);
+            }
+            mesh.RecalculateTangents();
+            mesh.RecalculateBounds();
+            var tex = new Texture2D(4, 4, TextureFormat.RGBA32, false) { name = "Fragmentation swatch", wrapMode = TextureWrapMode.Clamp };
+            var flat = new Texture2D(4, 4, TextureFormat.RGBA32, false, true) { name = "Fragmentation swatch bumps", wrapMode = TextureWrapMode.Clamp };
+            var px = new Color32[16];
+            var level = new Color32[16];
+            for (int i = 0; i < 16; i++) { px[i] = new Color32(Byte(colour.r), Byte(colour.g), Byte(colour.b), 255); level[i] = new Color32(128, 128, 128, 128); }
+            tex.SetPixels32(px); tex.Apply(false, false);
+            flat.SetPixels32(level); flat.Apply(false, false);
+            Shader s = Shader.Find("KSP/Alpha/Cutoff Bumped") ?? Shader.Find("KSP/Alpha/Cutoff") ?? Shader.Find("KSP/Bumped") ?? Shader.Find("KSP/Diffuse") ?? Shader.Find("Diffuse");
+            var m = new Material(s) { name = "Fragmentation swatch", mainTexture = tex };
+            if (m.HasProperty("_BumpMap")) m.SetTexture("_BumpMap", flat);
+            if (m.HasProperty("_Cutoff")) m.SetFloat("_Cutoff", 0.5f);
+            var go = new GameObject("Fragmentation swatch") { layer = 15 };
+            go.transform.SetParent(rt, false);
+            go.AddComponent<MeshFilter>().sharedMesh = mesh;
+            MeshRenderer r = go.AddComponent<MeshRenderer>();
+            r.sharedMaterial = m;
+            r.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+            r.receiveShadows = true;
+            swatches.Add(go);
+            return true;
+        }
+
+        /// <summary>(development build) The patches taken up again: how many.</summary>
+        public static int ClearSwatches()
+        {
+            int n = 0;
+            foreach (GameObject go in swatches)
+            {
+                if (go == null) continue;
+                n++;
+                MeshRenderer r = go.GetComponent<MeshRenderer>();
+                if (r != null && r.sharedMaterial != null)
+                {
+                    Material m = r.sharedMaterial;
+                    if (m.mainTexture != null) Object.Destroy(m.mainTexture);
+                    if (m.HasProperty("_BumpMap") && m.GetTexture("_BumpMap") != null) Object.Destroy(m.GetTexture("_BumpMap"));
+                    Object.Destroy(m);
+                }
+                MeshFilter f = go.GetComponent<MeshFilter>();
+                if (f != null && f.sharedMesh != null) Object.Destroy(f.sharedMesh);
+                Object.Destroy(go);
+            }
+            swatches.Clear();
+            return n;
+        }
+
+        /// <summary>(development build) Every picture of earth painted again as it would be now, after Tests.Set has changed how the earth
+        /// under grass is worked out or how it is painted: how many.</summary>
+        public static int Repaint()
+        {
+            CelestialBody b = body ?? FlightGlobals.currentMainBody;
+            int n = 0;
+            foreach (Tone t in tones)
+            {
+                if (t.mat == null) continue;
+                if (t.read) t.soil = Ground.EarthUnder(t.grass, t.kind, TableSoil(b, t.kind));
+                Texture old = t.mat.mainTexture;
+                t.mat.mainTexture = Painted(t);
+                if (old != null) Object.Destroy(old);
+                n++;
+            }
+            return n;
+        }
+
+        /// <summary>(development build) The newest scar on soil as laid: for every other point along it but its ends, the places in the
+        /// world of its thirteen columns across (across), for reading it on the screen (Tests.Calibrate). False where there is none.</summary>
+        public static bool ScarRows(List<Vector3[]> rows)
+        {
+            rows.Clear();
+            for (int m = furrows.Count - 1; m >= 0; m--)
+            {
+                Furrow f = furrows[m];
+                if (f == null || f.paved || f.go == null || f.mesh == null) continue;
+                Vector3[] v = f.mesh.vertices;
+                int cols = across.Length, count = v.Length / cols;
+                Transform t = f.go.transform;
+                for (int i = 6; i < count - 6; i += 2)
+                {
+                    var row = new Vector3[cols];
+                    for (int k = 0; k < cols; k++) row[k] = t.TransformPoint(v[i * cols + k]);
+                    rows.Add(row);
+                }
+                return rows.Count > 0;
+            }
+            return false;
+        }
+#endif
+
+        // ---- the earth's pictures, in the ground's own colours (since 2026-11-23, not yet released)
+        //
+        // Until then one picture of torn earth was made for the place, in its kind of ground's colours on its world as set by hand
+        // (Soil, GrassColour), and made again for the next place once nothing was drawn with it: the owner passed on their brother's word
+        // that the marks "don't always match the actual terrain color". Now its pattern is made once (where the floor is, the lips, the
+        // clods and the sods, how lumpy: how much of each colour each texel takes), and painted in the colours of the ground where a scar
+        // or a crater begins, as the terrain is drawn there (Ground.TerrainColour, Ground.Seen); its bumps are the same for all. Up to four
+        // at once: a mark whose ground is near enough in colour to one already painted takes that one.
+
+        // (read: its colours worked out from the terrain's, not set by hand: see EarthAt)
+        sealed class Tone { public Color soil, grass; public Ground.Kind kind; public Material mat; public bool read; }
+        static readonly List<Tone> tones = new List<Tone>();
+        static float[] paintCrumbled, paintMoist, paintSod, paintAlpha;
+        static Texture2D earthBumps;
+        const int EarthSize = 256, MostTones = 4;
+
+        /// <summary>(For the development build: false, the earth coloured as until 2026-11-23, by its kind of ground on its world.)</summary>
+        public static bool ReadColours = true;
+
+        /// <summary>The earth of the place the marks are in, in its kind of ground's colours on its world (Soil, GrassColour).</summary>
+        static Material Earth()
+        {
+            Ground.Kind kind = KindHere();
+            return EarthIn(Soil(kind), GrassColour(kind), kind);
+        }
+
+        /// <summary>The earth of the ground under a place: in its own colours where the terrain's can be read there, else its kind's on its world.</summary>
+        static Material EarthAt(Vector3 world, Vector3 up)
+        {
+            CelestialBody b = body ?? FlightGlobals.currentMainBody;
+            Ground.Kind kind = Crashes.TestGround >= 0 ? (Ground.Kind)Crashes.TestGround : b == null ? Ground.Kind.Soil : Ground.KindAt(b, b.GetLatitude(world), b.GetLongitude(world));
+            Color soil = Soil(kind);
+            if (!ReadColours || !Ground.SeenUnder(world, up, b, out Color top)) return EarthIn(soil, GrassColour(kind), kind);
+            return EarthIn(Ground.EarthUnder(top, kind, soil), top, kind, true);
+        }
+
+        /// <summary>A picture of earth in these colours: one already painted near enough, or one painted now (in place of one nothing is drawn with, if there are four).</summary>
+        static Material EarthIn(Color soil, Color grass, Ground.Kind kind, bool read = false)
+        {
+            tones.RemoveAll(t => t.mat == null);
+            Tone best = null;
+            float bestApart = float.MaxValue;
+            foreach (Tone t in tones)
+            {
+                float apart = Apart(t.soil, soil) + Apart(t.grass, grass) + (t.kind == kind ? 0f : 1f);
+                if (apart < bestApart) { bestApart = apart; best = t; }
+            }
+            // (as little apart as the ground is from one step to the next: the same picture)
+            if (best != null && bestApart < 0.09f) return Use(best);
+            Tone fresh = null;
+            if (tones.Count >= MostTones)
+            {
+                foreach (Tone t in tones) if (!Drawn(t.mat)) { fresh = t; break; }
+                if (fresh == null) return Use(best);
+                Unpaint(fresh);
+            }
+            else
+            {
+                fresh = new Tone();
+                tones.Add(fresh);
+            }
+            fresh.soil = soil; fresh.grass = grass; fresh.kind = kind; fresh.read = read;
+            Paint(fresh);
+            return Use(fresh);
+        }
+
+        static float Apart(Color a, Color b) => Mathf.Abs(a.r - b.r) + Mathf.Abs(a.g - b.g) + Mathf.Abs(a.b - b.b);
+
+        /// <summary>A picture taken for a mark: the clods and turf thrown from here are in its colours too (Bits.Earth).</summary>
+        static Material Use(Tone t)
+        {
+            // (clods are moist earth from below the turf: a little darker than the ground's dry top, the colour of the scar's lips. At seven
+            // tenths of the soil's colour they were black specks on the grass from fifteen metres)
+            Bits.Earth(new Color(t.soil.r * 0.8f, t.soil.g * 0.76f, t.soil.b * 0.7f), Color.Lerp(t.grass, t.soil, 0.25f));
+            return t.mat;
+        }
+
+        /// <summary>Whether a scar or a crater is drawn with this picture.</summary>
+        static bool Drawn(Material m)
+        {
+            foreach (Furrow f in furrows)
+                if (f.go != null && f.go.GetComponent<MeshRenderer>() is MeshRenderer r1 && r1.sharedMaterial == m) return true;
+            foreach (GameObject c in craters)
+                if (c != null && c.GetComponent<MeshRenderer>() is MeshRenderer r2 && r2.sharedMaterial == m) return true;
+            return false;
+        }
+
+        static void Unpaint(Tone t)
+        {
+            if (t.mat == null) return;
+            Texture main = t.mat.mainTexture;
+            Object.Destroy(t.mat);
             if (main != null) Object.Destroy(main);
-            if (bumps != null) Object.Destroy(bumps);
-            earth = null;
+            t.mat = null;
         }
 
         /// <summary>
@@ -637,36 +854,18 @@ namespace Fragmentation
         /// darker than the ground's top, scored the way the wreck went, darkest under its edges where a trench's wall would be in shade. The
         /// lips: crumbled earth, lumps of it, a sod turned over here and there. Beyond them the picture is cut out: clods and crumbs thrown on
         /// the grass, fewer the further out, with the ground showing between them, so that the scar has no edge that a ruler could have drawn.
-        /// Coloured by the earth of the place (see Soil).
+        /// Made once (since 2026-11-23): how much of the crumbled earth's colour, the moist earth's and the sod's each texel takes, how solid
+        /// it is, and the bumps; Paint puts a place's colours in.
         /// </summary>
-        static Material Earth()
+        static void Pattern()
         {
-            if (earth != null) return earth;
-            Color soil = Soil(), grass = GrassColour();
-            earthOf = soil;
-            // (clods are moist earth from below the turf: a little darker than the ground's dry top, the colour of the scar's lips. At seven
-            // tenths of the soil's colour they were black specks on the grass from fifteen metres)
-            Bits.Earth(new Color(soil.r * 0.8f, soil.g * 0.76f, soil.b * 0.7f), Color.Lerp(grass, soil, 0.25f));
-            Shader cut = Shader.Find("KSP/Alpha/Cutoff Bumped") ?? Shader.Find("KSP/Alpha/Cutoff");
-            const int S = 256;
-            var tex = new Texture2D(S, S, TextureFormat.RGBA32, true) { name = "Fragmentation earth", wrapMode = TextureWrapMode.Repeat, filterMode = FilterMode.Trilinear, anisoLevel = 4 };
-            var bump = new Texture2D(S, S, TextureFormat.RGBA32, true, true) { name = "Fragmentation earth bumps", wrapMode = TextureWrapMode.Repeat, filterMode = FilterMode.Trilinear };
+            if (paintAlpha != null && earthBumps != null) return;
+            const int S = EarthSize;
             var h = new float[S * S];
-            var px = new Color[S * S];
-            // (the lips' crumbled earth a little lighter than the floor's, no more: at nine tenths of the soil's own colour they were pale
-            // borders either side of a dark band, and the scar read as a track with kerbs)
-            Color moist = new Color(soil.r * 0.62f, soil.g * 0.58f, soil.b * 0.55f), crumbled = new Color(soil.r * 0.76f, soil.g * 0.72f, soil.b * 0.68f);
-            // (since 0.3.0, by what the ground is: dry sand turned over is nearly as pale as its top, a little darker where it is
-            // damp underneath; snow packed down in a trench is blue-grey in its own shade; the Moon's dust a little darker beneath its
-            // sunlit top; ice scored white)
-            switch (KindHere())
-            {
-                case Ground.Kind.Sand: moist = soil * 0.84f; crumbled = soil * 0.95f; break;
-                case Ground.Kind.Snow: moist = new Color(soil.r * 0.7f, soil.g * 0.76f, soil.b * 0.86f); crumbled = soil * 0.93f; break;
-                case Ground.Kind.Regolith: moist = soil * 0.72f; crumbled = soil * 0.86f; break;
-                case Ground.Kind.Ice: moist = soil * 0.92f; crumbled = soil * 1.05f; break;
-            }
-            Color sod = Color.Lerp(grass, soil, 0.45f) * 0.8f;
+            var crumbledShare = new float[S * S];
+            var moistShare = new float[S * S];
+            var sodShare = new float[S * S];
+            var solid = new float[S * S];
             for (int y = 0; y < S; y++)
                 for (int x = 0; x < S; x++)
                 {
@@ -685,12 +884,17 @@ namespace Fragmentation
                     float wall = Mathf.Clamp01(1f - Mathf.Abs(df - 0.5f) * 13f);              // in shade under its edge
                     float lipZone = Mathf.Clamp01((df - 0.5f) * 14f) * (1f - Mathf.Clamp01((d - 0.72f) * 12f));
                     float outer = Mathf.Clamp01((d - 0.7f) / 0.3f);                           // 0 at the lip's foot, 1 at the edge of the picture
-                    // ---- colour
-                    Color c = Color.Lerp(crumbled * (0.8f + 0.22f * lump + 0.1f * grain + 0.06f * fine), moist * (0.86f + 0.16f * streak + 0.05f * grain + 0.04f * fine + 0.14f * lump), floor);
-                    c *= 1f - 0.4f * wall;
+                    // ---- colour, as shares of the crumbled earth's, the moist earth's and the sod's (see Paint)
+                    // (each share is 1 on average, more or less with the lumps and the scoring, so that the colours Paint gives the
+                    // crumbled and the moist earth are the lips' and the floor's own. Until 2026-11-23 they were 0.8 and 0.86 on average)
+                    float shaded = 1f - 0.4f * wall;
+                    float a = (1f + 0.27f * lump + 0.12f * grain + 0.07f * fine) * (1f - floor) * shaded;
+                    float b = (1f + 0.19f * streak + 0.06f * grain + 0.05f * fine + 0.16f * lump) * floor * shaded;
                     // (a sod turned over in the lip here and there: grass and roots showing through the earth)
                     float chunk = Mathf.Clamp01((Tiled(x * 0.09f, y * 0.09f, S * 0.09f, 5) - 0.45f) * 5f) * lipZone;
-                    c = Color.Lerp(c, sod * (0.85f + 0.25f * grain), 0.7f * chunk);
+                    float turned = 0.7f * chunk;
+                    a *= 1f - turned; b *= 1f - turned;
+                    float c = turned * (0.85f + 0.25f * grain);
                     // ---- cut out beyond the lip: clods (lumps' tops) and crumbs (grains' tops), fewer the further out; nothing at the very edge
                     float alpha = 1f;
                     if (outer > 0f)
@@ -700,13 +904,14 @@ namespace Fragmentation
                         float keep = (0.45f * lump + 0.35f * grain + 0.2f * fine - Mathf.Lerp(-0.35f, 0.6f, Mathf.Pow(outer, 0.6f))) * 6f;
                         if (outer > 0.93f) keep = -1f;
                         alpha = Mathf.Clamp01(0.5f + keep);
-                        c = Color.Lerp(sod, c, Mathf.Clamp01(0.5f + keep * 2f));
+                        float own = Mathf.Clamp01(0.5f + keep * 2f);
+                        a *= own; b *= own; c = c * own + (1f - own);
                     }
-                    c.a = alpha;
-                    px[y * S + x] = c;
+                    int i = y * S + x;
+                    crumbledShare[i] = a; moistShare[i] = b; sodShare[i] = c; solid[i] = alpha;
                     // (the bumps from the lumps and the scoring, little from the crumbs: the crumbs are a few texels each, and with their
                     // bumps as strong as the lumps' the floor was lit in little squares, like brickwork, from four metres)
-                    h[y * S + x] = floor * (0.3f * streak + 0.06f * grain + 0.25f * lump) + (1f - floor) * (1f * lump + 0.15f * grain + 0.05f * fine) + 0.5f * chunk - 0.5f * wall;
+                    h[i] = floor * (0.3f * streak + 0.06f * grain + 0.25f * lump) + (1f - floor) * (1f * lump + 0.15f * grain + 0.05f * fine) + 0.5f * chunk - 0.5f * wall;
                 }
             var nm = new Color[S * S];
             for (int y = 0; y < S; y++)
@@ -718,16 +923,65 @@ namespace Fragmentation
                     // (the game's bump maps are read as a normal map packed in the alpha and green channels)
                     nm[y * S + x] = new Color(nv.y * 0.5f + 0.5f, nv.y * 0.5f + 0.5f, nv.y * 0.5f + 0.5f, nv.x * 0.5f + 0.5f);
                 }
-            tex.SetPixels(px); tex.Apply(true, true);
+            var bump = new Texture2D(S, S, TextureFormat.RGBA32, true, true) { name = "Fragmentation earth bumps", wrapMode = TextureWrapMode.Repeat, filterMode = FilterMode.Trilinear };
             bump.SetPixels(nm); bump.Apply(true, true);
+            earthBumps = bump;
+            paintCrumbled = crumbledShare; paintMoist = moistShare; paintSod = sodShare; paintAlpha = solid;
+        }
+
+        /// <summary>A place's picture of earth, painted (Painted) and made ready to draw.</summary>
+        static void Paint(Tone t)
+        {
+            Texture2D tex = Painted(t);
             // (the game's own cut-out shader, as its ladders and trusses are drawn; without it the scatter beyond the lips is drawn solid, in
             // the turf's colour)
-            Shader s = cut ?? Shader.Find("KSP/Bumped") ?? Shader.Find("KSP/Diffuse") ?? Shader.Find("Diffuse");
-            earth = new Material(s) { name = "Fragmentation earth", mainTexture = tex };
-            if (earth.HasProperty("_BumpMap")) earth.SetTexture("_BumpMap", bump);
-            if (earth.HasProperty("_Cutoff")) earth.SetFloat("_Cutoff", 0.5f);
-            return earth;
+            Shader s = Shader.Find("KSP/Alpha/Cutoff Bumped") ?? Shader.Find("KSP/Alpha/Cutoff") ?? Shader.Find("KSP/Bumped") ?? Shader.Find("KSP/Diffuse") ?? Shader.Find("Diffuse");
+            t.mat = new Material(s) { name = "Fragmentation earth", mainTexture = tex };
+            if (t.mat.HasProperty("_BumpMap")) t.mat.SetTexture("_BumpMap", earthBumps);
+            if (t.mat.HasProperty("_Cutoff")) t.mat.SetFloat("_Cutoff", 0.5f);
         }
+
+        /// <summary>(For the development build: the floor's and the lips' colours, times so much, where the ground is soil or rock.)</summary>
+        public static float MoistTimes = 1f, CrumbledTimes = 1f;
+
+        /// <summary>The earth's pattern (Pattern) painted in a place's colours: the moist earth of the floor, the crumbled earth of the lips, the sod.</summary>
+        static Texture2D Painted(Tone t)
+        {
+            Pattern();
+            Color soil = t.soil, grass = t.grass;
+            // (each the colour of its part on average, darker under the walls: the floor's moist earth three quarters of the soil's, a
+            // little warmer, as wet earth is beside dry; the lips' crumbled earth a little lighter than the floor's, no more: at nine
+            // tenths of the soil's own colour against the floor's six they were pale borders either side of a dark band, and the scar
+            // read as a track with kerbs. Until 2026-11-23 the floor was at a little over half of the soil, which the game's light draws
+            // darker still, and the scar was near black on the screen beside the grass)
+            Color moist = new Color(soil.r * 0.78f, soil.g * 0.75f, soil.b * 0.72f) * MoistTimes, crumbled = new Color(soil.r * 0.88f, soil.g * 0.86f, soil.b * 0.84f) * CrumbledTimes;
+            // (since 0.3.0, by what the ground is: dry sand turned over is nearly as pale as its top, a little darker and warmer where
+            // it is damp underneath; snow packed down in a trench is blue-grey in its own shade; the Moon's dust no darker beneath its
+            // sunlit top, a scar on it dark by its own roughness alone; ice scored white. Measured 2026-11-23 with the sun 40 degrees
+            // up: at 0.86 and 0.97 of the sand's colour, the desert's floor 115 94 59 beside 154 122 63, greyer than the sand; at 0.8
+            // and 0.9 of the Mun's, its floor 58 57 57 beside 92 89 89, the airless sun's hard shading of the lumps darkening it a
+            // fifth again)
+            switch (t.kind)
+            {
+                case Ground.Kind.Sand: moist = new Color(soil.r * 0.95f, soil.g * 0.92f, soil.b * 0.76f); crumbled = new Color(soil.r * 1.05f, soil.g * 1.02f, soil.b * 0.85f); break;
+                case Ground.Kind.Snow: moist = new Color(soil.r * 0.8f, soil.g * 0.85f, soil.b * 0.93f); crumbled = soil * 0.96f; break;
+                case Ground.Kind.Regolith: moist = soil * 0.98f; crumbled = soil * 1.05f; break;
+                case Ground.Kind.Ice: moist = soil * 0.95f; crumbled = soil * 1.06f; break;
+            }
+            Color sod = Color.Lerp(grass, soil, 0.45f) * 0.8f;
+            const int S = EarthSize;
+            var px = new Color32[S * S];
+            for (int i = 0; i < px.Length; i++)
+            {
+                float a = paintCrumbled[i], b = paintMoist[i], c = paintSod[i];
+                px[i] = new Color32(Byte(crumbled.r * a + moist.r * b + sod.r * c), Byte(crumbled.g * a + moist.g * b + sod.g * c), Byte(crumbled.b * a + moist.b * b + sod.b * c), Byte(paintAlpha[i]));
+            }
+            var tex = new Texture2D(S, S, TextureFormat.RGBA32, true) { name = "Fragmentation earth", wrapMode = TextureWrapMode.Repeat, filterMode = FilterMode.Trilinear, anisoLevel = 4 };
+            tex.SetPixels32(px); tex.Apply(true, true);
+            return tex;
+        }
+
+        static byte Byte(float v) => (byte)(v <= 0f ? 0 : v >= 1f ? 255 : (int)(v * 255f + 0.5f));
 
         /// <summary>
         /// A scrape on paving: torn metal and paint dragged over concrete leave dark smears and long streaks along the way the wreck
@@ -795,12 +1049,17 @@ namespace Fragmentation
             return Crashes.TestGround >= 0 ? (Ground.Kind)Crashes.TestGround : b == null ? Ground.Kind.Soil : Ground.KindAt(b, lat, lon);
         }
 
-        /// <summary>The colour of the earth of the place (as the ground looks on the screen): by what the ground is there (Ground.KindAt) and the world.</summary>
-        static Color Soil()
+        /// <summary>
+        /// The colour of a kind of ground's earth on the world the marks are on, as set by hand (as the ground looks on the screen): until
+        /// 2026-11-23 the earth's colour wherever there was that kind of ground there; since, where the terrain's own colour cannot be read,
+        /// and the hue of the earth under grass (Ground.EarthUnder).
+        /// </summary>
+        static Color Soil(Ground.Kind kind) => TableSoil(body ?? FlightGlobals.currentMainBody, kind);
+
+        /// <summary>A kind of ground's earth on a world, as set by hand (see Soil).</summary>
+        public static Color TableSoil(CelestialBody b, Ground.Kind kind)
         {
-            CelestialBody b = body ?? FlightGlobals.currentMainBody;
             if (b == null) return new Color(0.36f, 0.29f, 0.2f);
-            Ground.Kind kind = KindHere();
             switch (kind)
             {
                 case Ground.Kind.Snow: return new Color(0.8f, 0.83f, 0.88f);
@@ -824,14 +1083,15 @@ namespace Fragmentation
             return new Color(0.42f, 0.38f, 0.32f);
         }
 
-        /// <summary>The ground's own top round a scar: Kerbin's grass where there is soil, the snow's or the sand's own surface elsewhere.</summary>
-        static Color GrassColour()
+        /// <summary>The ground's own top round a scar, as set by hand: Kerbin's grass where there is soil, the snow's or the sand's own surface elsewhere.</summary>
+        static Color GrassColour(Ground.Kind kind) => TableGrass(body ?? FlightGlobals.currentMainBody, kind);
+
+        /// <summary>A kind of ground's top on a world, as set by hand (see GrassColour).</summary>
+        public static Color TableGrass(CelestialBody b, Ground.Kind kind)
         {
-            CelestialBody b = body ?? FlightGlobals.currentMainBody;
-            Ground.Kind kind = KindHere();
             if (kind == Ground.Kind.Snow) return new Color(0.9f, 0.92f, 0.95f);
             if (kind == Ground.Kind.Soil && b != null && b.bodyName == "Kerbin") return new Color(0.36f, 0.43f, 0.17f);
-            return Soil() * 1.08f;
+            return TableSoil(b, kind) * 1.08f;
         }
 
         static float Noise(float x, float y, int which) => HullPlan.Noise(new Vector3(x, y, 0.37f * which), which);
@@ -908,6 +1168,8 @@ namespace Fragmentation
             m.AddValue("lon", lon.ToString("R", System.Globalization.CultureInfo.InvariantCulture));
             m.AddValue("alt", alt.ToString("R", System.Globalization.CultureInfo.InvariantCulture));
             m.AddValue("turned", F(turned.x) + " " + F(turned.y) + " " + F(turned.z) + " " + F(turned.w));
+            // (p123: the game's time it was saved at, for a pool alight to burn on meanwhile: see Restore)
+            m.AddValue("ut", Planetarium.GetUniversalTime().ToString("R", System.Globalization.CultureInfo.InvariantCulture));
             foreach (Furrow f in furrows)
             {
                 if (f.at.Count < 2) continue;
@@ -967,11 +1229,15 @@ namespace Fragmentation
             ConfigNode m = waiting;
             waiting = null;
             Clear();
+            // (p123: how long the game's time ran since the save; nothing for a save made before p123, or a load of an older one)
+            double gone = 0.0;
+            if (double.TryParse(m.GetValue("ut"), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out double savedAt))
+                gone = System.Math.Min(System.Math.Max(0.0, Planetarium.GetUniversalTime() - savedAt), 1e7);
+            int wentOut = 0;
             body = b; lat = la; lon = lo; alt = al;
             float[] q = Floats(m.GetValue("turned"));
             turned = q.Length >= 4 ? new Quaternion(q[0], q[1], q[2], q[3]) : Quaternion.Inverse(b.transform.rotation);
             root = new GameObject("Fragmentation marks") { layer = 15 };
-            Recolour();
             root.transform.SetPositionAndRotation(where, b.transform.rotation * turned);
             Transform rt = root.transform;
             foreach (ConfigNode n in m.GetNodes("SCAR"))
@@ -994,7 +1260,7 @@ namespace Fragmentation
                 f.go.AddComponent<MeshFilter>().sharedMesh = f.mesh = new Mesh { name = "Fragmentation scar" };
                 f.mesh.MarkDynamic();
                 MeshRenderer r = f.go.AddComponent<MeshRenderer>();
-                r.sharedMaterial = paved ? Scrape() : Earth();
+                r.sharedMaterial = paved ? Scrape() : EarthAt(rt.TransformPoint(f.at[0]), rt.TransformDirection(f.up[0]));
                 r.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
                 r.receiveShadows = true;
                 furrows.Add(f);
@@ -1015,7 +1281,7 @@ namespace Fragmentation
                 bowls.Add(new KeyValuePair<GameObject, float>(go, shallow));
                 craterShallow[go] = shallow;
                 MeshRenderer r = go.AddComponent<MeshRenderer>();
-                r.sharedMaterial = Earth();
+                r.sharedMaterial = EarthAt(go.transform.position, go.transform.up);
                 r.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
                 r.receiveShadows = true;
                 craters.Add(go);
@@ -1033,8 +1299,15 @@ namespace Fragmentation
                 r.receiveShadows = true;
                 stains.Add(st);
                 LayStain(st, StainRadius(st));
+                // (p123: alight, it burnt on while the flight was away, at Burning's rate over its mouth, up to all its fuel)
+                if (st.lit && gone > 0.0 && st.kg - st.burnt > 0.5f)
+                {
+                    st.burnt = Mathf.Min(st.kg, st.burnt + 0.055f * Mathf.PI * st.drawn * st.drawn * (float)gone);
+                    if (st.kg - st.burnt <= 0.5f) wentOut++;
+                }
             }
-            Keystone.Kit.Log("Fragmentation", "the marks on the ground laid again from the save: " + furrows.Count + " scars and scrapes, " + craters.Count + " craters, " + stains.Count + " stains");
+            Keystone.Kit.Log("Fragmentation", "the marks on the ground laid again from the save: " + furrows.Count + " scars and scrapes, " + craters.Count + " craters, " + stains.Count + " stains"
+                + (gone > 0.0 ? " (" + gone.ToString("F0") + " s of the game's time since they were saved" + (wentOut > 0 ? ", " + wentOut + " pools burnt out meanwhile" : "") + ")" : ""));
         }
 
         /// <summary>(The stains, in words: for the development build's readouts.)</summary>

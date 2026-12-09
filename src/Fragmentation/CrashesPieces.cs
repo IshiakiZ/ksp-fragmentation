@@ -62,6 +62,10 @@ namespace Fragmentation
         // speed the tearing gave it over its own length (between 0.3 and 25 radians a second): a panel a metre across thrown off at a few
         // metres a second turns once or twice a second, a sliver a tenth that size ten times as fast.
         public static float SpinKept = 1f, TearSpinLeast = 0.3f, TearSpinMost = 25f;
+        // What a burst throws, pieces and shreds, keeps this much of the speed it had, the burst's kick on top: all of it,
+        // since nothing at a burst takes any away (the air's drag is each piece's own after, Piece.Step). 0.8 until
+        // 2026-12-05 (p130), when a craft blown up going 300 m/s left its wreckage 60 m/s behind its fireball at once.
+        public static float BurstKeep = 1f;
         // (off: every piece thrown as it used to be, whatever its mass, for comparing)
         public static bool ThrownByMass = true;
 #if DEV
@@ -316,10 +320,13 @@ namespace Fragmentation
                     case Torn.Blown:
                         n = Mathf.Clamp(Mathf.RoundToInt(cell.area * 16f), 2, 10);
                         Vector3 away = (at - spawnFrom).sqrMagnitude > 1e-4f ? (at - spawnFrom).normalized : Random.onUnitSphere;
-                        // (a tank going up throws its shreds out a little slower than its petals, spread by a fifth of that speed)
-                        if (spawnBurstSpeed > 0f) { bv = v * 0.8f + away * (spawnBurstSpeed * Random.Range(0.4f, 0.9f)) + up * 3f; spread = 0.2f * spawnBurstSpeed; }
-                        else { bv = v * 0.8f + away * Random.Range(4f, 14f) + up * 3f; spread = 9f; }
-                        burning = 0.35f; smoke = 0.5f;
+                        // (a tank going up throws its shreds out a little slower than its petals, spread by a fifth of that speed, on top
+                        // of all the speed they had: p130, see MakePiece's Torn.Blown)
+                        if (spawnBurstSpeed > 0f) { bv = v * BurstKeep + away * (spawnBurstSpeed * Random.Range(0.4f, 0.9f)) + up * 3f; spread = 0.2f * spawnBurstSpeed; }
+                        else { bv = v * BurstKeep + away * Random.Range(4f, 14f) + up * 3f; spread = 9f; }
+                        // (alight, as its paint and what it is wet with are, only where there is air to burn in, since 2026-11-30, or where
+                        // it is solid propellant's: GoUp says which of the pieces it makes may burn)
+                        burning = spawnBurning > 0f || Breathes(p) ? 0.35f : 0f; smoke = 0.5f;
                         // (since 2026-11-19 a share of its shreds its own paint, outside, as the Morpheus lander's were: see Bits.Skin)
                         if (Bits.TestPaint == 1f) kind = Random.value < 0.5f ? Bits.Kind.Burnt : Bits.Kind.Metal;
                         else { float roll = Random.value; kind = roll < 0.4f ? Bits.Kind.Burnt : roll < 0.7f ? Bits.Kind.Paint : Bits.Kind.Metal; }
@@ -950,7 +957,10 @@ namespace Fragmentation
                     // Crashes.BurstBiprop; lifted only a little, as the burst throws them out, not up). The lightest go no faster than
                     // BurstMost even so, the fastest fragments found of burst vessels: a sliver's 1.6 times the kick of a panel, on top of
                     // the burst's own spread of 1.2, would otherwise throw it at nearly twice that
-                    keep = 0.8f;
+                    // (and on top of all the speed it had: nothing at a burst takes any away, the air's drag being each piece's own
+                    // after, Piece.Step. Until 2026-12-05 it kept 0.8 of it, and a craft blown up going 300 m/s left its wreckage 60 m/s
+                    // behind its fireball at once, as if it were light: p130)
+                    keep = BurstKeep;
                     if (spawnBurstSpeed > 0f)
                     {
                         kickUnit = (out_ + Random.insideUnitSphere * 0.35f).normalized * (spawnBurstSpeed * Random.Range(0.6f, 1.2f));
@@ -1139,7 +1149,7 @@ namespace Fragmentation
         int Fragments(Wreck w, Hits h, float violence, bool burns, bool solid)
         {
             Part p = h.part;
-            burningShare = solid ? 0.85f : 0.4f;
+            burningShare = solid ? 0.85f : Breathes(p) ? 0.4f : 0f;
             int room = Piece.Most + 10 - Piece.Count;
             if (room <= 0) return 0;
             if (!Shatter.Gather(p, skin, 4000)) return 0;

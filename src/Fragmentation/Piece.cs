@@ -351,7 +351,9 @@ namespace Fragmentation
 
         void Update()
         {
-            float now = Time.time;
+            float now = Time.time, dt = Time.deltaTime, rate = heat > 0f || burns > 0f || smokeUntil > now ? Crashes.WarpRate : 1f;
+            // (on rails it burns, smokes and cools by the game's clock: see Crashes.WarpRate)
+            if (rate > 1f) { smokeUntil -= dt * (rate - 1f); dt *= rate; }
             if (fading >= 0f)
             {
                 // It sinks into the ground as it goes, shrinking, rather than vanishing.
@@ -362,7 +364,7 @@ namespace Fragmentation
             if (heat > 0f || shownHeat > 0f)
             {
                 // Hot from the fire it came out of: it glows dull red and cools in a few seconds.
-                heat = Mathf.Max(0f, heat - Time.deltaTime * (rb != null && !resting ? 0.09f : 0.06f));
+                heat = Mathf.Max(0f, heat - dt * (rb != null && !resting ? 0.09f : 0.06f));
                 if (Mathf.Abs(heat - shownHeat) > 0.01f || (heat <= 0f && shownHeat > 0f))
                 {
                     shownHeat = heat;
@@ -375,7 +377,7 @@ namespace Fragmentation
                     }
                 }
             }
-            if (burns > 0f) burns -= Time.deltaTime;
+            if (burns > 0f) burns -= dt;
         }
 
         /// <summary>

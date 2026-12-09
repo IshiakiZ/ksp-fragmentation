@@ -24,9 +24,10 @@ namespace Fragmentation
         /// </summary>
         void Asked()
         {
-            if (Frag.On == null || !Frag.On || TestOff || !Frag.Fires || !Feed.Ready()) return;
+            if (Frag.On == null || !Frag.On || TestOff) return;
             long began = System.Diagnostics.Stopwatch.GetTimestamp();
-            try { Say(); }
+            // (p129: the pools alight, said here once a frame under the switches they had when said every physics step: see Pools)
+            try { SayPools(); if (Frag.Fires && Feed.Ready()) Say(); }
             finally { AskedTicks += System.Diagnostics.Stopwatch.GetTimestamp() - began; }
         }
 
@@ -172,11 +173,12 @@ namespace Fragmentation
                     Vessel v = w.vessel;
                     if (v == null || v.packed || !w.inContact || w.dustSpeed < 6f || w.dustPaved) continue;
                     float much = Mathf.Clamp01((w.dustSpeed - 6f) / 40f);
-                    // (as the ground is: brown earth, pale sand, white powder off snow, grey dust off the Mun: see Ground.Feel)
+                    // (as the ground is: brown earth, pale sand, white powder off snow, grey dust off the Mun: see Ground.Feel; since
+                    // 2026-11-23 as light and as brown as the ground's own colour there, where it can be read: see Ground.Dust)
                     Ground.Feel f = w.feel ?? Ground.Soft;
                     try
                     {
-                        Feed.Trail((int)v.persistentId * 13 + 5, w.dustAt + w.dustNormal * 0.4f, (Vector3d)(w.dustGoing * 0.3f), w.dustSize * 0.6f * Mathf.Sqrt(f.Dust), Mathf.Min(1f, (0.25f + 0.5f * much) * f.Dust), 0f, f.Shade, f.Warm, 0, f.Kind == Ground.Kind.Snow ? 6f : 10f);
+                        Feed.Trail((int)v.persistentId * 13 + 5, w.dustAt + w.dustNormal * 0.4f, (Vector3d)(w.dustGoing * 0.3f), w.dustSize * 0.6f * Mathf.Sqrt(f.Dust), Mathf.Min(1f, (0.25f + 0.5f * much) * f.Dust), 0f, w.dustKnown ? w.dustShade : f.Shade, w.dustKnown ? w.dustWarm : f.Warm, 0, f.Kind == Ground.Kind.Snow ? 6f : 10f);
                     }
                     catch (Exception) { noTrails = true; }
                 }
