@@ -4,12 +4,12 @@ Crashes as they are. A craft that hits the ground breaks up from the parts that 
 as they slide, split, leak and go up, and the wreck digs a scar into the ground and leaves a trail of its own torn
 pieces. Parts from other mods break up as the game's own do.
 
-![The same crash, the Kerbal X cut at 4 s and falling back onto its pad, without Fragmentation (above) and with it (below)](src/Fragmentation/img/fragmentation-beside.jpg)
+![The same throw twice, a Kerbal X flung flat along the runway at 60 m/s, without Fragmentation (above) and with it (below), 1 and 3 seconds after it hits](src/Fragmentation/img/fragmentation-beside.jpg)
 
-*The same crash without Fragmentation (above) and with it (below), 16 and 31 s after lift-off: with it the wreck lies
-torn into burning pieces and burns on.*
+*The same throw without Fragmentation (above) and with it (below), 1 and 3 s after the Kerbal X hits the runway:
+without it the whole craft bursts at once; with it the craft slides on, tearing apart, its tanks bursting behind it.*
 
-![The Kerbal X falls back onto its pad and breaks up, its tanks bursting one after another, burning pieces strewn across the pad under a column of black smoke](src/Fragmentation/img/fragmentation-crash.gif)
+![A Kerbal X flung flat along the runway touches down, grinds along it and tears apart, its tanks bursting behind it, burning pieces strewn down the runway under black smoke](src/Fragmentation/img/fragmentation-crash.gif)
 
 For Kerbal Space Program 1.12.x. **Needs [Keystone](https://github.com/IshiakiZ/ksp-keystone) 0.11 or later**, a separate download
 ([on SpaceDock](https://spacedock.info/mod/4665/Keystone)): this mod does not load without it.
