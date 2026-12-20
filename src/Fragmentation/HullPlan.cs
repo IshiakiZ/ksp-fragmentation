@@ -33,6 +33,7 @@ namespace Fragmentation
             public int[] edgeA, edgeB, edgeOther;   // its border: the corners (into p) at the ends of each edge, and the panel beyond (-1: the mesh's own edge)
             public int[] near;                 // the panels it borders
             public int island;                 // which piece of skin, whole, it is part of (a part's meshes need not touch one another: each is its own)
+            public int bay;                    // (0.9.0, Crashes.Seams) which bay of its mesh it is in: between which rings and seams, ribs and spars
         }
 
         // ---- the skin, in the part's own axes: loose triangles, three corners each
@@ -45,10 +46,14 @@ namespace Fragmentation
         public int[] cellOf;                   // each triangle's panel
         public Cell[] cells;
         public int[] slotFilter, slotSub;
+        public Matrix4x4[] poses;               // (0.9.0) how each mesh sat in the part when it was cut (see Hull.Repose)
+        public int[] meshIds;                   // (0.9.0) and which mesh each was, as Sig has it (see Fits)
         public int filters;                    // how many meshes were taken (an instance must find as many, in the same order)
+        public string names = "";             // (for the log) their objects' names, as taken
         public Vector3 lo, hi, mid;
         public float area, size, thick, edge;
         public bool engine;
+        public string seams = "";           // (0.9.0) what its skin was taken to be joined as: "", or round (rings and seams), or flat (ribs and spars)
         public volatile bool ready, failed;
         public string key = "", problem = "";
         public float tookMs;
@@ -61,9 +66,24 @@ namespace Fragmentation
         List<int> sf = new List<int>(), ss = new List<int>();
 
         static readonly Dictionary<string, HullPlan> plans = new Dictionary<string, HullPlan>();
-        public static int Built, Failed;
+        public static int Built, Failed, Begun;        // (Begun: plans begun, a kind read and its cutting set going)
 
         /// <summary>The meshes of a part that are drawn and solid, in the order the game lists them.</summary>
+        /// <summary>(2026-12-18) Whether a thing among a part's model is not the part's own: put there by this mod (its hull, its holes)
+        /// or by BD Armory (its rounds' hole decals, its leaks' and fires' effects). Session 487's tanks struck by BD Armory's rounds were
+        /// keyed afresh at every hit by its new decals, their plans never cut: their holes drawn as marks, their skins read from a box
+        /// swollen by the decals (1.7 mm for 4.5), the liquid in them missed.</summary>
+        public static bool Foreign(Transform t, Transform part)
+        {
+            for (; t != null && t != part; t = t.parent)
+            {
+                string n = t.name;
+                if (n.StartsWith("Fragmentation", StringComparison.Ordinal) || n.StartsWith("BDAbulletDecal", StringComparison.Ordinal)
+                    || n.StartsWith("BDArmory/", StringComparison.Ordinal)) return true;
+            }
+            return false;
+        }
+
         public static List<MeshFilter> Drawn(Part part)
         {
             var found = new List<MeshFilter>();
@@ -71,7 +91,7 @@ namespace Fragmentation
             if (all == null) return found;
             foreach (MeshFilter f in all)
             {
-                if (f == null || !f.gameObject.activeInHierarchy || f.sharedMesh == null) continue;
+                if (f == null || !f.gameObject.activeInHierarchy || f.sharedMesh == null || Foreign(f.transform, part.transform)) continue;
                 MeshRenderer r = f.GetComponent<MeshRenderer>();
                 if (r == null || !r.enabled || r.forceRenderingOff) continue;
                 Material[] mats = r.sharedMaterials;
@@ -82,6 +102,14 @@ namespace Fragmentation
                 found.Add(f);
             }
             return found;
+        }
+
+        /// <summary>(For the log) the names of a part's meshes' objects, in order.</summary>
+        public static string Names(List<MeshFilter> filters)
+        {
+            var sb = new System.Text.StringBuilder();
+            foreach (MeshFilter f in filters) { if (sb.Length > 0) sb.Append(", "); sb.Append(f != null ? f.name : "?"); }
+            return sb.ToString();
         }
 
         /// <summary>Whether a material draws something solid (not a glow, a plume or a see-through panel).</summary>
@@ -98,13 +126,42 @@ namespace Fragmentation
         {
             var key = new System.Text.StringBuilder(part.partInfo != null ? part.partInfo.name : part.name);
             Matrix4x4 toPart = part.transform.worldToLocalMatrix;
+            // ((0.9.0) each mesh by its size in the part, to a tenth, and whether it is mirrored, not by where it sits: a part whose
+            // meshes move (a control surface, a strut's piston, a nozzle on its gimbal, a fuel duct's line) had a new key at every
+            // pose, its plan not cut when it was struck, and broke the old way, whole and slower: session 441's winglets and struts.
+            // Its hull puts the panels where its meshes are: Hull.Repose)
             foreach (MeshFilter f in filters)
             {
                 Matrix4x4 m = toPart * f.transform.localToWorldMatrix;
-                key.Append('|').Append(f.sharedMesh.GetInstanceID()).Append(':').Append(Mathf.RoundToInt(m.m03 * 100f)).Append(',').Append(Mathf.RoundToInt(m.m13 * 100f)).Append(',').Append(Mathf.RoundToInt(m.m23 * 100f))
-                   .Append(',').Append(Mathf.RoundToInt(m.m00 * 100f)).Append(',').Append(Mathf.RoundToInt(m.m11 * 100f));
+                Vector3 c0 = m.GetColumn(0), c1 = m.GetColumn(1), c2 = m.GetColumn(2);
+                key.Append('|').Append(Sig(f.sharedMesh)).Append(':').Append(Tenth(c0.magnitude)).Append(',').Append(Tenth(c1.magnitude)).Append(',').Append(Tenth(c2.magnitude));
+                if (Vector3.Dot(Vector3.Cross(c0, c1), c2) < 0f) key.Append('m');
             }
+            if (Crashes.Seams > 0.5f) key.Append("|seams");
             return key.ToString();
+        }
+
+        static int Tenth(float size) => Mathf.RoundToInt(Mathf.Log(Mathf.Max(size, 1e-4f)) * 10f);
+
+        /// <summary>
+        /// (0.9.0) A mesh by what it is, not which copy: its name without Unity's " Instance", its corners and its submeshes. Reading
+        /// a MeshFilter's mesh, not its sharedMesh, makes the part a copy of its own, and something did to each AV-R8 winglet's base
+        /// in session 444's BD Armory flights (its armour reckoning, it seems): kept by the copy's number, every winglet struck found
+        /// its skin "changed".
+        /// </summary>
+        public static int Sig(Mesh m)
+        {
+            if (m == null) return 0;
+            string name = m.name ?? "";
+            while (name.EndsWith(" Instance", StringComparison.Ordinal)) name = name.Substring(0, name.Length - 9);
+            unchecked { return (name.GetHashCode() * 31 + m.vertexCount) * 31 + m.subMeshCount; }
+        }
+
+        /// <summary>(For the log) the key a part's plan would be kept by now.</summary>
+        public static string KeyNow(Part part)
+        {
+            try { List<MeshFilter> f = Drawn(part); return f.Count == 0 ? "(nothing drawn)" : KeyOf(part, f); }
+            catch (Exception ex) { return "(" + ex.Message + ")"; }
         }
 
         /// <summary>The plan for a part: kept from before for its kind, or begun now (not ready at once: see ready). Null where the part has nothing that can be read.</summary>
@@ -117,9 +174,12 @@ namespace Fragmentation
             try { key = KeyOf(part, filters); }
             catch (Exception) { return null; }
             if (plans.TryGetValue(key, out HullPlan plan)) return plan;
-            if (plans.Count > 200) plans.Clear();
+            // ((0.9.0) 600, not 200: when every pose of a moving mesh was a kind of its own the plans passed 200 in a few flights and
+            // all were let go, every part struck after it found its skin "changed": session 442's controls, 39 and 47 parts)
+            if (plans.Count > 600) plans.Clear();
             plan = new HullPlan { key = key };
             plans[key] = plan;
+            Begun++;
             try
             {
                 if (!plan.Gather(part, filters)) { plan.failed = true; Failed++; return plan; }
@@ -134,6 +194,14 @@ namespace Fragmentation
         }
 
         public static void Forget() => plans.Clear();
+
+        /// <summary>(0.9.0) Whether this plan was cut from these same meshes (whatever their pose: see Hull.Repose).</summary>
+        public bool Fits(List<MeshFilter> drawn)
+        {
+            if (!ready || meshIds == null || drawn == null || drawn.Count != meshIds.Length) return false;
+            for (int f = 0; f < drawn.Count; f++) if (drawn[f] == null || drawn[f].sharedMesh == null || Sig(drawn[f].sharedMesh) != meshIds[f]) return false;
+            return true;
+        }
 
         /// <summary>(on the game's thread) the meshes' numbers, into the part's axes.</summary>
         /// <summary>A mesh's numbers as read, and how it sits in the part, for the other thread to put into the part's axes.</summary>
@@ -159,6 +227,10 @@ namespace Fragmentation
             Matrix4x4 toPart = part.transform.worldToLocalMatrix;
             filters = filters ?? Drawn(part);
             this.filters = filters.Count;
+            names = Names(filters);
+            poses = new Matrix4x4[filters.Count];
+            meshIds = new int[filters.Count];
+            for (int fi = 0; fi < filters.Count; fi++) { poses[fi] = toPart * filters[fi].transform.localToWorldMatrix; meshIds[fi] = Sig(filters[fi].sharedMesh); }
             int triangles = 0;
             for (int fi = 0; fi < filters.Count; fi++)
             {
@@ -286,15 +358,18 @@ namespace Fragmentation
             var tri = new float[T];
             var centre = new Vector3[T];
             for (int k = 0; k < T; k++) { tri[k] = Area(p[k * 3], p[k * 3 + 1], p[k * 3 + 2]); centre[k] = (p[k * 3] + p[k * 3 + 1] + p[k * 3 + 2]) / 3f; }
+            // ((0.9.0) the bay of the skin each triangle is in: see Bays. All 0 without seams)
+            int[] bayOf = Crashes.Seams > 0.5f ? Bays(T, centre, comp, whole, random) : new int[T];
             var seeds = new List<Vector3>();
             var weight = new List<float>();
             var seedComp = new List<int>();
+            var seedBay = new List<int>();
             var compSeeds = new List<int>[comps];
             for (int c = 0; c < comps; c++)
             {
                 compSeeds[c] = new List<int>();
                 if (compTris[c] == 0) continue;
-                if (whole[c]) { compSeeds[c].Add(seeds.Count); seeds.Add(Vector3.zero); weight.Add(0f); seedComp.Add(c); continue; }
+                if (whole[c]) { compSeeds[c].Add(seeds.Count); seeds.Add(Vector3.zero); weight.Add(0f); seedComp.Add(c); seedBay.Add(-1); continue; }
                 int count = Mathf.Clamp(Mathf.RoundToInt(compArea[c] / (edge * edge)), 2, 90);
                 float smallest = edge * 0.45f, biggest = edge * 1.9f, alpha = 1.6f, low = Mathf.Pow(smallest / biggest, alpha);
                 // (a list of this mesh's triangles by how much of it each is, to pick places on it)
@@ -313,7 +388,21 @@ namespace Fragmentation
                     Vector3 at = p[k * 3] + (p[k * 3 + 1] - p[k * 3]) * r1 + (p[k * 3 + 2] - p[k * 3]) * r2;
                     float size2 = smallest * Mathf.Pow(1f - (float)random.NextDouble() * (1f - low), -1f / alpha);
                     compSeeds[c].Add(seeds.Count);
-                    seeds.Add(at); weight.Add(0.5f * Mathf.Min(size2, biggest)); seedComp.Add(c);
+                    seeds.Add(at); weight.Add(0.5f * Mathf.Min(size2, biggest)); seedComp.Add(c); seedBay.Add(bayOf[k]);
+                }
+                // ((0.9.0) and a point in every bay of it that has none: a bay is a panel at the least)
+                if (seams.Length > 0)
+                {
+                    var has = new HashSet<int>();
+                    foreach (int q in compSeeds[c]) has.Add(seedBay[q]);
+                    for (int j = 0; j < which.Count; j++)
+                    {
+                        int k = which[j];
+                        if (has.Contains(bayOf[k])) continue;
+                        has.Add(bayOf[k]);
+                        compSeeds[c].Add(seeds.Count);
+                        seeds.Add(centre[k]); weight.Add(0.5f * smallest); seedComp.Add(c); seedBay.Add(bayOf[k]);
+                    }
                 }
             }
 
@@ -329,6 +418,7 @@ namespace Fragmentation
                 float s0 = float.MaxValue, s1 = float.MaxValue, s2 = float.MaxValue;
                 foreach (int q in mine)
                 {
+                    if (seedBay[q] != bayOf[k]) continue;          // ((0.9.0) a panel never crosses a seam)
                     Vector3 d = c - seeds[q];
                     float score = d.x * d.x + d.y * d.y + d.z * d.z - weight[q] * weight[q];
                     if (score < s0) { b2 = b1; s2 = s1; b1 = b0; s1 = s0; b0 = q; s0 = score; }
@@ -372,6 +462,7 @@ namespace Fragmentation
                 cell.lo = lo3; cell.hi = hi3;
                 cell.comp = comp[cell.tris[0]];
                 cell.whole = whole[cell.comp];
+                cell.bay = bayOf[cell.tris[0]];
                 cells[ci] = cell;
             }
 
@@ -432,6 +523,84 @@ namespace Fragmentation
             tookMs = (float)clock.Elapsed.TotalMilliseconds;
             Built++;
             ready = true;
+        }
+
+        /// <summary>
+        /// (0.9.0, Crashes.Seams) Where a part's skin is joined, and so where it tears first: the bay each triangle is in. A stage's
+        /// tank or a fuselage is a barrel of rings welded or riveted end to end, each of curved panels joined along it, with a dome
+        /// or a bulkhead at each end; torn open, it comes apart along those joins first (the weld's heat-weakened metal, the rivets'
+        /// line of holes) and across the plate only where the blow was hardest. A wing is skin between ribs (across it) and spars
+        /// (along it). Round parts (round about their own long axis, as Frames.Round has it): rings every 0.8 of the radius (0.45 to
+        /// 1.6 m), panels 0.6 m and 0.6 of the radius wide (3 to 12 round), the ends their own bays, cut into petals if big. Flat
+        /// parts (their thinnest side under a sixth of their longest): a grid of ribs and spars 0.4 of their width apart (0.4 to
+        /// 1.2 m). Anything else, one bay. The joins wander a few centimetres, as a weld or a tear along one does.
+        /// </summary>
+        /// <summary>(0.9.0) The most bays a part's skin is laid out in (see Bays).</summary>
+        public const int MostBays = 96;
+
+        int[] Bays(int T, Vector3[] centre, int[] comp, bool[] whole, System.Random random)
+        {
+            var bay = new int[T];
+            Vector3 sz = hi - lo;
+            // ((0.9.0, session 463) round enough to be cut in rings and gores: its two sides across within a quarter of each other, not
+            // within an eighth as Frames.Round has it for its rings' and its strength's sake. A Mk3 fuselage is 3.25 m by 3.75 (a
+            // rounded square): taken for flat, a 70 m one's bays were squares of a plan seen from above, each the top of the tube and
+            // its bottom together, and 62 of its 106 panels lay half on one side and half on the other, 8 m apart)
+            if (sz.x > 0.4f && Mathf.Abs(sz.x - sz.z) < 0.25f * Mathf.Max(sz.x, sz.z) && sz.y > 0.35f * sz.x)
+            {
+                seams = "round";
+                float radius = 0.25f * (sz.x + sz.z), cx = 0.5f * (lo.x + hi.x), cz = 0.5f * (lo.z + hi.z);
+                int rings = Mathf.Max(1, Mathf.RoundToInt(sz.y / Mathf.Clamp(0.8f * radius, 0.45f, 1.6f)));
+                int gores = Mathf.Clamp(Mathf.RoundToInt(2f * Mathf.PI * radius / Mathf.Clamp(0.6f + 0.6f * radius, 0.6f, 2f)), 3, 12);
+                // (MostBays at most, a long part's rings further apart: every bay is a panel at the least, and a 70 m hull's 44
+                // rings of 12 would have been 528)
+                if (rings * gores > MostBays) rings = Mathf.Max(1, MostBays / gores);
+                float gap = sz.y / rings;
+                var ringAt = new float[rings + 1];
+                for (int i = 0; i <= rings; i++) ringAt[i] = lo.y + gap * i + (i > 0 && i < rings ? gap * 0.24f * ((float)random.NextDouble() - 0.5f) : 0f);
+                float phase = (float)random.NextDouble() * 2f * Mathf.PI, wob = (float)random.NextDouble() * 6.283f;
+                int petals = radius > 0.8f ? Mathf.Max(2, gores / 2) : 1;
+                for (int k = 0; k < T; k++)
+                {
+                    if (whole[comp[k]]) continue;
+                    Vector3 c = centre[k];
+                    float dx = c.x - cx, dz = c.z - cz, r = Mathf.Sqrt(dx * dx + dz * dz);
+                    float th = Mathf.Atan2(dz, dx) - phase + 0.04f * Mathf.Sin(c.y * 4f / radius + wob);
+                    th = Mathf.Repeat(th, 2f * Mathf.PI);
+                    Vector3 f = Vector3.Cross(p[k * 3 + 1] - p[k * 3], p[k * 3 + 2] - p[k * 3]);
+                    bool cap = f.sqrMagnitude > 1e-12f && Mathf.Abs(f.normalized.y) > 0.75f && r < 0.85f * radius;
+                    if (cap) { bay[k] = -(c.y > 0.5f * (lo.y + hi.y) ? 1 : 101) - Mathf.Min(petals - 1, (int)(th / (2f * Mathf.PI) * petals)); continue; }
+                    float y = c.y + 0.03f * gap * Mathf.Sin(th * 3f + wob);
+                    int ring = 0;
+                    while (ring < rings - 1 && y > ringAt[ring + 1]) ring++;
+                    int gore = Mathf.Min(gores - 1, (int)(th / (2f * Mathf.PI) * gores));
+                    bay[k] = ring * 64 + gore;
+                }
+                return bay;
+            }
+            // (flat: the two longest sides the plate's, the shortest its thickness)
+            int a0 = 0, a1 = 1, a2 = 2;
+            if (sz[a0] > sz[a1]) { int t = a0; a0 = a1; a1 = t; }
+            if (sz[a1] > sz[a2]) { int t = a1; a1 = a2; a2 = t; }
+            if (sz[a0] > sz[a1]) { int t = a0; a0 = a1; a1 = t; }
+            // ((0.9.0, session 463) and thin beside its width too, not only beside its length: a long box or tube is not a plate, its
+            // faces metres apart, which a bay of the plan seen from above would take together)
+            if (sz[a0] < sz[a2] / 6f && sz[a0] < sz[a1] / 2f && sz[a1] > 0.3f)
+            {
+                seams = "flat";
+                float gap = Mathf.Clamp(0.4f * sz[a1], 0.4f, 1.2f);
+                // (MostBays at most here too, a big plate's ribs and spars further apart)
+                gap = Mathf.Max(gap, Mathf.Sqrt(sz[a2] * sz[a1] / MostBays));
+                float ou = (float)random.NextDouble() * gap, ov = (float)random.NextDouble() * gap, wob = (float)random.NextDouble() * 6.283f;
+                for (int k = 0; k < T; k++)
+                {
+                    if (whole[comp[k]]) continue;
+                    Vector3 c = centre[k];
+                    float u = c[a2] - lo[a2] + ou + 0.03f * Mathf.Sin(c[a1] * 5f + wob), v = c[a1] - lo[a1] + ov + 0.03f * Mathf.Sin(c[a2] * 5f + wob);
+                    bay[k] = Mathf.FloorToInt(u / gap) * 64 + Mathf.FloorToInt(v / gap);
+                }
+            }
+            return bay;
         }
 
         static float Area(Vector3 a, Vector3 b, Vector3 c) => Vector3.Cross(b - a, c - a).magnitude * 0.5f;

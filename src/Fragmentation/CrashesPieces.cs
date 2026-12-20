@@ -8,6 +8,7 @@ namespace Fragmentation
     public sealed partial class Crashes
     {
         float spawnHeat, spawnBurning, spawnViolence;  // for the panels about to be made: how hot, how many of them burning, how violently thrown
+        int spawnMost;                                 // (0.9.0, Struck) if more than 0, so many pieces at most, in a quarter of the time; less than 0: in 8 ms
         Vector3 spawnFrom;                             // and from where (a burst's middle)
         Vector3 spawnCutKick;                          // and what is torn away whole is driven off so (a tank's end cap, along its axis)
         float spawnBurstSpeed;                         // and a tank going up throws its blown skin out at about this speed (see Crashes.BurstSpeedOf; 0, as it used to)
@@ -32,6 +33,32 @@ namespace Fragmentation
         // A piece grows no further once it would be stringier than a strip some eight times as long as it is wide (its edge's length,
         // squared, over its area: 4 pi for a disc, 16 for a square, 40 for a strip eight to one): a torn plate is not a ribbon.
         public static float Stringy = 40f;
+        // ((0.9.0) a part much bigger than a tank.) Its panels are much more than a panel's width square (a mesh is cut into 90 panels at
+        // most, a part into 96 bays: a 70 m hull's are 8.75 m by 2.5 m), so the least a piece is drawn to be is half its mean panel, not
+        // the width's square (BreakLeastMean); a piece grows on past a panel that would make it a ribbon into one that does not, rather
+        // than stopping at it (BreakSkip: the hull's first piece stopped at its first panel, the bay along from it); and no more than
+        // BitsMost square metres of what came off at one time is left as bits, the other pieces made bigger to take the rest (BitsBiggest).
+        // A blow tears a hole some metres across, not three quarters of a ship, and bits are shreds of a quarter of a metre at most: in
+        // session 462 a 70 m hull a weapon destroyed came apart in 12 pieces of one panel each, 12 % of its skin, and the rest went as a
+        // shower of bits, as a player had seen ("a tiny bit of debris"). Tanks and anything else of up to some 200 m2 come out as they did.
+        public static float BreakLeastMean = 1f, BreakSkip = 1f, BitsMost = 100f;
+        // ((0.9.0, BreakSkip's) what makes a piece a ribbon: its span (the furthest apart two of its panels' middles are, and a panel's
+        // width) squared over its area past BreakSpan, 8 for a strip eight to one, as Stringy's 40 is for its edge. Its edge was
+        // the wrong measure where the panels' own edges zigzag along their triangles: a 70 m hull's panels, strips of 8.75 m by
+        // 2.3 m whose ends cross its long triangles, read as ribbons four strips side by side (session 464: its biggest piece 90 m2
+        // of the 680 asked). 0: by the edge, as before.
+        public static float BreakSpan = 8f;
+        // ((0.9.0, BreakSkip's) and a piece grows into the panel nearest its first, not into the oldest's neighbour: breadth first by
+        // panels is round only where they are square, and a 70 m hull's are four times as long as they are wide, so that its pieces
+        // grew four times as far along it as round it (session 465: the biggest a half of the tube 62 m long, the hull seemingly
+        // whole). Nearest first, a piece is round in metres, and one that has gone right round a tube is a length of it. 0: as before.
+        public static float BreakRound = 1f;
+        // ((0.9.0, BitsMost's) 0: the biggest kept to its share by the blow (BreakBiggest0 and 1) and the others made bigger alike, none
+        // past the biggest; 1: every piece made bigger alike. Session 466, the 70 m hull a weapon destroyed (q 0.87, the biggest's share
+        // 21 %): with 1 its biggest piece was 680 to 1300 m2, 31 to 60 % of it, a length of the tube 39 to 49 m long beside a few small
+        // pieces, the hull seemingly broken in two; with 0 four or five crumpled lengths of 420 to 490 m2 and 17 to 26 m among smaller
+        // pieces, 90 % of its skin in pieces either way.
+        public static float BitsBiggest = 0f;
         // Grouped into pieces so when this many panels or more come off a part at once by the same cause; fewer, each its own piece or not.
         public static int ClusterFrom = 2;
         // (off: every panel its own piece or not, as it used to be, for comparing)
@@ -153,6 +180,9 @@ namespace Fragmentation
         static readonly List<int> breakGroup = new List<int>(), cutCells = new List<int>(), cutStack = new List<int>();
         static readonly List<int>[] breakCells = Lists(MostClusters);
         static readonly float[] breakTarget = new float[MostClusters], breakArea = new float[MostClusters], breakEdge = new float[MostClusters];
+        static readonly float[] breakSpan = new float[MostClusters];
+        static readonly List<int> breakNear = new List<int>(64);           // ((0.9.0) the panels a group may grow into, BreakRound)        // ((0.9.0) the furthest apart two of a group's panels' middles are, squared)
+        static float breakWidth;                                           // ((0.9.0) a panel's width there: the root of the group's mean panel)
         static readonly int[] breakHead = new int[MostClusters], breakOrder = new int[MostClusters];
         static readonly bool[] breakOpen = new bool[MostClusters];
 
@@ -225,6 +255,11 @@ namespace Fragmentation
             // (and so long making them: two milliseconds, four for a part going altogether; but always one piece, however late in the step it is,
             // so that a part never breaks up into nothing but bits because others broke up before it in the same step)
             long until = System.Diagnostics.Stopwatch.GetTimestamp() + System.Diagnostics.Stopwatch.Frequency * (all ? 4 : 2) / 1000;
+            // ((0.9.0) a part a weapon destroyed with many others in the same frame, past Struck's time for the frame: a few pieces, quickly)
+            if (spawnMost > 0) { most = Mathf.Min(most, spawnMost); until = System.Diagnostics.Stopwatch.GetTimestamp() + System.Diagnostics.Stopwatch.Frequency / 1000; }
+            // ((0.9.0) and the first it destroyed in a frame, eight: the game's first break, its first piece's own first costs past four
+            // milliseconds, came away in one piece in sessions 440 to 443, 5.9 to 20 ms)
+            else if (spawnMost < 0) until = System.Diagnostics.Stopwatch.GetTimestamp() + System.Diagnostics.Stopwatch.Frequency * 8 / 1000;
             // ---- crushed, blown off or broken up: the panels grouped into pieces by how hard the part was struck (see Cluster). Not what the
             // ground grinds off, which comes away as slivers, and not what was torn right through, which comes away as it is (below)
             BreakRoom(hull.plan.cells.Length);
@@ -733,6 +768,8 @@ namespace Fragmentation
             int pieces = Mathf.Min(group.Count, Mathf.Min(MostClusters, Mathf.Max(1, Mathf.RoundToInt(room * (1f - 0.65f * slow)))));
             float largest = area * Mathf.Clamp01(Mathf.Lerp(BreakBiggest0, BreakBiggest1, q));
             float least = Mathf.Max(plan.edge * plan.edge, 0.025f);
+            // ((0.9.0) half the mean panel, on a part whose panels are far bigger than the width's square: see BreakLeastMean)
+            if (BreakLeastMean > 0.5f) least = Mathf.Max(least, 0.5f * area / group.Count);
             float b = Mathf.Max(0.05f, BreakPower);
             breakTarget[0] = largest;
             float given = largest;
@@ -749,6 +786,26 @@ namespace Fragmentation
                 }
                 breakTarget[targets++] = a;
                 given += a;
+            }
+            // ((0.9.0) and of a big part, no more than BitsMost square metres left as bits: every piece made bigger alike, so that they
+            // keep their spread of sizes. Only where the pieces there may be fall short: a tank's are no bigger than they were)
+            if (BitsMost > 0f && given < BreakKept * area && area - given > BitsMost)
+            {
+                float want = Mathf.Min(BreakKept * area, area - BitsMost);
+                if (BitsBiggest > 0.5f || targets < 2)
+                {
+                    float by = want / given;
+                    for (int k = 0; k < targets; k++) breakTarget[k] *= by;
+                }
+                else
+                    for (int pass = 0; pass < 4; pass++)
+                    {
+                        float free = 0f, held = breakTarget[0];
+                        for (int k = 1; k < targets; k++) if (breakTarget[k] < breakTarget[0]) free += breakTarget[k]; else held += breakTarget[k];
+                        if (free <= 0f || held + free >= want) break;
+                        float by = (want - held) / free;
+                        for (int k = 1; k < targets; k++) if (breakTarget[k] < breakTarget[0]) breakTarget[k] = Mathf.Min(breakTarget[k] * by, breakTarget[0]);
+                    }
             }
             // ---- where each begins: the first farthest from the blow, the others anywhere not yet taken
             int seed = group[0];
@@ -769,6 +826,7 @@ namespace Fragmentation
                 Begin(plan, k, pick);
             }
             // ---- grown, a panel each in turn
+            breakWidth = Mathf.Sqrt(area / group.Count);
             int stringy = 0, blocked = 0;
             bool growing = true;
             while (growing)
@@ -777,18 +835,21 @@ namespace Fragmentation
                 for (int k = 0; k < targets; k++)
                 {
                     if (!breakOpen[k]) continue;
-                    int next = Border(plan, k, mark);
-                    if (next < 0) { breakOpen[k] = false; blocked++; continue; }
+                    bool onlyStringy = false;
+                    float span = 0f;
+                    int next = BreakSkip > 0.5f ? BorderNotStringy(plan, k, mark, out onlyStringy, out span) : Border(plan, k, mark);
+                    if (next < 0) { breakOpen[k] = false; if (onlyStringy) stringy++; else blocked++; continue; }
                     float a = plan.cells[next].area;
                     // (stopped at its share: a panel more would take it further past its share than it is short of it)
                     if (breakArea[k] + 0.5f * a > breakTarget[k]) { breakOpen[k] = false; continue; }
                     float edge = breakEdge[k] + Joined(plan, next, k, mark), grown = breakArea[k] + a;
                     // (and stopped before it grows into a ribbon: past the limit, and stringier than it was)
-                    if (edge * edge > Stringy * grown && edge * edge * breakArea[k] > breakEdge[k] * breakEdge[k] * grown) { breakOpen[k] = false; stringy++; continue; }
+                    if (BreakSkip <= 0.5f && edge * edge > Stringy * grown && edge * edge * breakArea[k] > breakEdge[k] * breakEdge[k] * grown) { breakOpen[k] = false; stringy++; continue; }
                     breakCells[k].Add(next);
                     breakOwner[next] = k;
                     breakArea[k] = grown;
                     breakEdge[k] = edge;
+                    breakSpan[k] = span;
                     growing = true;
                 }
             }
@@ -831,6 +892,7 @@ namespace Fragmentation
             breakOwner[ci] = k;
             breakArea[k] = plan.cells[ci].area;
             breakEdge[k] = Joined(plan, ci, k, -1);
+            breakSpan[k] = 0f;
             breakHead[k] = 0;
             breakOpen[k] = true;
         }
@@ -840,6 +902,16 @@ namespace Fragmentation
         static int Border(HullPlan plan, int k, int mark)
         {
             List<int> cells = breakCells[k];
+            // ((0.9.0, Seams) in its own bay first: a piece tears along the joins round it before it tears across one)
+            if (plan.seams.Length > 0)
+            {
+                int bay = plan.cells[cells[0]].bay, comp = plan.cells[cells[0]].comp;
+                for (int i = breakHead[k]; i < cells.Count; i++)
+                {
+                    int[] near0 = plan.cells[cells[i]].near;
+                    for (int j = 0; j < near0.Length; j++) { int o = near0[j]; if (breakIn[o] == mark && breakOwner[o] < 0 && plan.cells[o].bay == bay && plan.cells[o].comp == comp) return o; }
+                }
+            }
             while (breakHead[k] < cells.Count)
             {
                 int[] near = plan.cells[cells[breakHead[k]]].near;
@@ -847,6 +919,79 @@ namespace Fragmentation
                 breakHead[k]++;
             }
             return -1;
+        }
+
+        /// <summary>
+        /// (0.9.0, BreakSkip) As Border, but past a panel that would make group k a ribbon (see Stringy) to the next that would not: -1
+        /// if there is none, onlyStringy true if there were some but every one would have. Breadth first, its own bay first, as Border;
+        /// the head is moved on only past panels with nothing left to take round them, as one passed over may do later, once the
+        /// group has grown round it. With BreakRound, the nearest its first panel of all those round it instead.
+        /// </summary>
+        static int BorderNotStringy(HullPlan plan, int k, int mark, out bool onlyStringy, out float span)
+        {
+            onlyStringy = false;
+            span = 0f;
+            List<int> cells = breakCells[k];
+            int bay = plan.cells[cells[0]].bay, comp = plan.cells[cells[0]].comp;
+            bool round = BreakRound > 0.5f;
+            Vector3 from = plan.cells[cells[0]].mid;
+            for (int pass = plan.seams.Length > 0 ? 0 : 1; pass < 2; pass++)
+            {
+                breakNear.Clear();
+                for (int i = breakHead[k]; i < cells.Count; i++)
+                {
+                    int[] near = plan.cells[cells[i]].near;
+                    bool any = false;
+                    for (int j = 0; j < near.Length; j++)
+                    {
+                        int o = near[j];
+                        if (breakIn[o] != mark || breakOwner[o] >= 0) continue;
+                        any = true;
+                        if (pass == 0 && (plan.cells[o].bay != bay || plan.cells[o].comp != comp)) continue;
+                        if (round) { if (!breakNear.Contains(o)) breakNear.Add(o); continue; }
+                        if (Ribbon(plan, k, o, mark, out span)) { onlyStringy = true; continue; }
+                        return o;
+                    }
+                    if (pass == 1 && !any && i == breakHead[k]) breakHead[k]++;
+                }
+                // (nearest first, and past those that would make it a ribbon)
+                while (breakNear.Count > 0)
+                {
+                    int best = 0;
+                    float least = float.MaxValue;
+                    for (int c = 0; c < breakNear.Count; c++)
+                    {
+                        float d = (plan.cells[breakNear[c]].mid - from).sqrMagnitude;
+                        if (d < least) { least = d; best = c; }
+                    }
+                    int o = breakNear[best];
+                    if (!Ribbon(plan, k, o, mark, out span)) return o;
+                    onlyStringy = true;
+                    breakNear.RemoveAt(best);
+                }
+            }
+            return -1;
+        }
+
+        /// <summary>
+        /// (0.9.0) Whether panel o would make group k a ribbon: past the limit, and stringier than it was; by its span (BreakSpan) or
+        /// by its edge (Stringy, BreakSpan 0). Gives the group's span with it, squared (0 by the edge).
+        /// </summary>
+        static bool Ribbon(HullPlan plan, int k, int o, int mark, out float span)
+        {
+            float area0 = breakArea[k], grown = area0 + plan.cells[o].area;
+            if (BreakSpan > 0f)
+            {
+                Vector3 m = plan.cells[o].mid;
+                List<int> cells = breakCells[k];
+                span = breakSpan[k];
+                for (int i = 0; i < cells.Count; i++) span = Mathf.Max(span, (plan.cells[cells[i]].mid - m).sqrMagnitude);
+                float was = Mathf.Sqrt(breakSpan[k]) + breakWidth, now = Mathf.Sqrt(span) + breakWidth;
+                return now * now > BreakSpan * grown && now * now * area0 > was * was * grown;
+            }
+            span = 0f;
+            float edge0 = breakEdge[k], edge = edge0 + Joined(plan, o, k, mark);
+            return edge * edge > Stringy * grown && edge * edge * area0 > edge0 * edge0 * grown;
         }
 
         /// <summary>How much longer group k's edge is with panel ci added to it, metres: the panel's own edge, less twice what it shares with the group.</summary>
@@ -1045,13 +1190,15 @@ namespace Fragmentation
             if (why == Torn.Crushed && ThrownByMass) { ThrownFanned++; ThrownFanSum += Mathf.Abs(fanned); ThrownFanMost = Mathf.Max(ThrownFanMost, Mathf.Abs(fanned)); }
             if (skidded) { ThrownSkids++; if (skidRandom) ThrownSkidsRandom++; }
 #endif
-            float heat = spawnHeat > 0f ? Random.Range(0.15f, 0.5f) * spawnHeat : 0f;
+            // ((2026-12-18) as hot as its part was as it broke, by the game's own heat colour: see Piece.GlowOf)
+            float heat = Piece.GlowOf(h.part, out Color glow);
             float burning = Random.value < spawnBurning ? Random.Range(3f, 10f) : 0f;
             t = Prof.Now;
             // (handed over in the game's frame again, as the pieces' bodies move in it: see Piece.Step. Of the part's own stuff, steel or
             // aluminium sheet, for how the water holds it up: not by its mass over its area, which a crumpled piece of sheet, carrying
             // three times its outline's metal, would have taken for steel, see Fold)
             Piece piece = Piece.Make(mesh, mats, tints, at, turn, v + basis, spin, mass, area, heat, burning, tint, tint == 1, h.part, Solid(h) ? Piece.Steel : Piece.Aluminium);
+            piece.glow = glow;
             Prof.Add(Prof.PieceMake, t);
             Made++;
             // (kept for the metal of the panels in no piece to be folded into it, see Fold)
@@ -1064,7 +1211,8 @@ namespace Fragmentation
 #endif
             // ---- the smoke it trails: every piece some (see Say): a wisp off one torn out of the ground or crushed, smoke off one that came out of a fire
             float now = Time.time;
-            bool hot = heat > 0f || burnt || burning > 0f;
+            // (one that came out of a fire, spawnHeat, smokes as it did before 2026-12-18's glow went by the part's own heat: see GlowOf)
+            bool hot = spawnHeat > 0f || heat > 0f || burnt || burning > 0f;
             piece.smoke = hot ? Random.Range(0.25f, 0.6f) : fuelled ? Random.Range(0.12f, 0.25f) : Random.Range(0.05f, 0.12f);
             piece.smokeUntil = now + (hot ? Random.Range(8f, 16f) : Random.Range(2.5f, 5f));
             piece.shade = hot ? Random.Range(0.05f, 0.14f) : h.paved ? Random.Range(0.4f, 0.55f) : Random.Range(0.3f, 0.45f);
@@ -1204,10 +1352,11 @@ namespace Fragmentation
                     if (down < 0f) { v -= ground.normal * down * 1.1f; }
                 }
                 Vector3 spin = Random.onUnitSphere * Random.Range(2f, 9f) * (0.6f + 0.4f * violence);
-                float heat = burns ? Random.Range(0.15f, 0.5f) : 0f;
+                float heat = Piece.GlowOf(p, out Color glow);
                 float burning = burns && Random.value < burningShare ? Random.Range(3f, 10f) : 0f;
                 float mass = Mathf.Max(0.003f, massOfAll * cell.area / total);
                 Piece piece = Piece.Make(mesh, painted, tints, at, turn, v, spin, mass, cell.area, heat, burning, tint, tint == 1, p);
+                piece.glow = glow;
                 piece.smoke = burns ? Random.Range(0.25f, 0.5f) : Random.Range(0.05f, 0.12f);
                 piece.smokeUntil = Time.time + (burns ? Random.Range(8f, 14f) : Random.Range(2.5f, 5f));
                 piece.shade = burns ? 0.1f : 0.4f;

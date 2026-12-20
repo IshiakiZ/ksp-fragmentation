@@ -207,7 +207,7 @@ namespace Fragmentation
             " louder=" + F(Sounds.LouderBy) + " inwindow=" + Sounds.InWindow + " hitcurve=" + F(Sounds.HitCurve) +
             " breakup=" + (Crashes.BreakUp ? 1 : 0) + " breakslow=" + F(Crashes.BreakSlow) + " breakfast=" + F(Crashes.BreakFast) + " burstbreak=" + F(Crashes.BurstBreak) +
             " biggest0=" + F(Crashes.BreakBiggest0) + " biggest1=" + F(Crashes.BreakBiggest1) + " breakpower=" + F(Crashes.BreakPower) + " breakkept=" + F(Crashes.BreakKept) +
-            " stringy=" + F(Crashes.Stringy) + " groupfrom=" + Crashes.ClusterFrom + " breakq=" + F(Crashes.TestBreakQ) +
+            " stringy=" + F(Crashes.Stringy) + " leastmean=" + F(Crashes.BreakLeastMean) + " breakskip=" + F(Crashes.BreakSkip) + " bitsmost=" + F(Crashes.BitsMost) + " breakspan=" + F(Crashes.BreakSpan) + " breakround=" + F(Crashes.BreakRound) + " bitsbiggest=" + F(Crashes.BitsBiggest) + " groupfrom=" + Crashes.ClusterFrom + " breakq=" + F(Crashes.TestBreakQ) +
             " keepmass=" + (Crashes.KeepMass ? 1 : 0) + " fine=" + F(Crashes.FineShare) + " fineground=" + F(Crashes.FineGround) + " finesolid=" + F(Crashes.FineSolid) +
             " densemost=" + F(Crashes.DenseMost) + " keepfrom=" + F(Crashes.KeepFrom) + " carryowed=" + (Crashes.CarryOwed ? 1 : 0) + " densesettle=" + F(Crashes.DenseSettle) +
             " thrown=" + (Crashes.ThrownByMass ? 1 : 0) + " kickpower=" + F(Crashes.KickPower) + " kickleast=" + F(Crashes.KickLeast) + " kickmost=" + F(Crashes.KickMost) +
@@ -298,11 +298,20 @@ namespace Fragmentation
             Crashes.BreakSlow = Num(words, "breakslow", Crashes.BreakSlow);
             Crashes.BreakFast = Num(words, "breakfast", Crashes.BreakFast);
             Crashes.BurstBreak = Num(words, "burstbreak", Crashes.BurstBreak);
+            Crashes.StruckWeapon = Num(words, "struckweapon", Crashes.StruckWeapon);
+            Crashes.StruckHeat = Num(words, "struckheat", Crashes.StruckHeat);
+            Crashes.StruckForce = Num(words, "struckforce", Crashes.StruckForce);
             Crashes.BreakBiggest0 = Num(words, "biggest0", Crashes.BreakBiggest0);
             Crashes.BreakBiggest1 = Num(words, "biggest1", Crashes.BreakBiggest1);
             Crashes.BreakPower = Num(words, "breakpower", Crashes.BreakPower);
             Crashes.BreakKept = Num(words, "breakkept", Crashes.BreakKept);
             Crashes.Stringy = Num(words, "stringy", Crashes.Stringy);
+            Crashes.BreakLeastMean = Num(words, "leastmean", Crashes.BreakLeastMean);
+            Crashes.BreakSkip = Num(words, "breakskip", Crashes.BreakSkip);
+            Crashes.BitsMost = Num(words, "bitsmost", Crashes.BitsMost);
+            Crashes.BreakSpan = Num(words, "breakspan", Crashes.BreakSpan);
+            Crashes.BreakRound = Num(words, "breakround", Crashes.BreakRound);
+            Crashes.BitsBiggest = Num(words, "bitsbiggest", Crashes.BitsBiggest);
             Crashes.ClusterFrom = (int)Num(words, "groupfrom", Crashes.ClusterFrom);
             Crashes.TestBreakQ = Num(words, "breakq", Crashes.TestBreakQ);
             Crashes.KeepMass = Num(words, "keepmass", Crashes.KeepMass ? 1 : 0) > 0.5f;
@@ -975,8 +984,13 @@ namespace Fragmentation
             string want = Word(words ?? "", "part");
             Part p = null;
             foreach (Part q in v.parts) if (q != null && q.partInfo != null && (want.Length == 0 || q.partInfo.title.IndexOf(want, StringComparison.OrdinalIgnoreCase) >= 0)) { p = q; break; }
+            // (since 0.9.0: with a kerbal on EVA flown, the nearest such part of another craft loaded)
+            if (p == null && want.Length > 0) p = NearestLike(want);
             if (p == null) return "no part like '" + want + "'";
-            HullPlan plan = HullPlan.For(p);
+            v = p.vessel;
+            // (its hull's plan, where it has a hull: see Holes.ShotNow)
+            Hull had = p.GetComponent<Hull>();
+            HullPlan plan = had != null && had.plan != null ? had.plan : HullPlan.For(p);
             if (plan == null) return "nothing of " + p.partInfo.title + " can be read";
             if (!plan.ready) return "its skin is still being cut (" + (plan.failed ? "failed: " + plan.problem : "try again in a moment") + ")";
             Hull hull = Hull.Of(p);
@@ -1013,6 +1027,134 @@ namespace Fragmentation
             return p.partInfo.title + ": " + removed + " panels torn off, " + (hull.Left * 100f).ToString("F0") + "% of its skin left; its middle " + (Vector3.Dot(mid, upNow) - lowest).ToString("F2") + " m over the craft's lowest point";
         }
 
+        /// <summary>
+        /// (0.9.0) Rounds fired at a part of the craft being flown as BD Armory's would strike it (Holes.Shot, with no BD Armory): "part=FL-T400
+        /// cal=20 speed=880 mass=0.1 heading=90 pitch=0 at=0.5 count=1 spread=0.2 he=0 fire=0 dart=0 found=0 seed=0". They come from heading
+        /// (degrees from north) and pitch (degrees up), aimed at the part's middle across, so far up it along its own long axis (at: 0 its
+        /// bottom, 1 its top); count of them, spread m about that place across their path. found=1: as BD Armory's own round gone through the
+        /// skin (its speed then the speed past the skin). seed: the holes' chance shapes the same each time (0: as they come). Answers with
+        /// each round's fate and the speed it left the part at.
+        /// </summary>
+        public static string Shoot(string words)
+        {
+            try { return ShootNow(words ?? ""); }
+            catch (Exception ex) { return "failed: " + ex; }
+        }
+
+        static string ShootNow(string words)
+        {
+            Vessel v = FlightGlobals.ActiveVessel;
+            if (v == null) return "nothing is being flown";
+            string want = Word(words, "part");
+            float cal = Num(words, "cal", 20f), speed = Num(words, "speed", 880f), mass = Num(words, "mass", 0f);
+            float heading = Num(words, "heading", 90f), pitch = Num(words, "pitch", 0f), along = Num(words, "at", 0.5f), spread = Num(words, "spread", 0f);
+            int count = Mathf.Clamp(Mathf.RoundToInt(Num(words, "count", 1f)), 1, 50);
+            int seed = Mathf.RoundToInt(Num(words, "seed", 0f));
+            if (seed != 0) UnityEngine.Random.InitState(seed);
+            int kind = (Num(words, "he", 0f) > 0.5f ? 1 : 0) | (Num(words, "fire", 0f) > 0.5f ? 2 : 0) | (Num(words, "dart", 0f) > 0.5f ? 4 : 0)
+                       | (Num(words, "found", 0f) > 0.5f ? 8 | 16 : 0);
+            Part p = null;
+            Vector3 aim, from, side, side2;
+            if (Num(words, "camera", 0f) > 0.5f)
+            {
+                // (camera=1: the part the camera looks at, struck where the middle of the picture is, or so far right and up of it (dx, dy,
+                // metres); the rounds coming from the camera's side, or back=1 from beyond the part, going towards the camera)
+                Camera cam = FlightCamera.fetch != null ? FlightCamera.fetch.mainCamera : Camera.main;
+                if (cam == null) return "no camera";
+                Transform ct = cam.transform;
+                Vector3 eye = ct.position + ct.right * Num(words, "dx", 0f) + ct.up * Num(words, "dy", 0f);
+                if (!Physics.Raycast(eye, ct.forward, out RaycastHit seen, 2000f, 1, QueryTriggerInteraction.Ignore)) return "the camera looks at nothing";
+                p = seen.collider.GetComponentInParent<Part>();
+                if (p == null) return "the camera looks at " + seen.collider.name + ", not a part";
+                if (want.Length > 0 && p.partInfo.title.IndexOf(want, StringComparison.OrdinalIgnoreCase) < 0 && p.partInfo.name.IndexOf(want, StringComparison.OrdinalIgnoreCase) < 0)
+                    return "the camera looks at " + p.partInfo.title + ", not " + want;
+                aim = seen.point;
+                from = Num(words, "back", 0f) > 0.5f ? ct.forward : -ct.forward;
+                side = ct.right; side2 = ct.up;
+            }
+            else
+            {
+                foreach (Part q in v.parts)
+                    if (q != null && q.partInfo != null && (want.Length == 0 || q.partInfo.title.IndexOf(want, StringComparison.OrdinalIgnoreCase) >= 0
+                                                             || q.partInfo.name.IndexOf(want, StringComparison.OrdinalIgnoreCase) >= 0)) { p = q; break; }
+                if (p == null) return "no part like '" + want + "'";
+                Vector3 upA = FlightGlobals.getUpAxis(v.mainBody, p.transform.position);
+                Vector3 north = Vector3.ProjectOnPlane(v.mainBody.transform.up, upA).normalized, east = Vector3.Cross(upA, north);
+                float hr = heading * Mathf.Deg2Rad, pr = pitch * Mathf.Deg2Rad;
+                from = ((north * Mathf.Cos(hr) + east * Mathf.Sin(hr)) * Mathf.Cos(pr) + upA * Mathf.Sin(pr)).normalized;
+                Bounds box = PartBox(p);
+                aim = p.transform.TransformPoint(box.center + Vector3.up * ((along - 0.5f) * box.size.y));
+                side = Vector3.Cross(from, upA).sqrMagnitude > 1e-4f ? Vector3.Cross(from, upA).normalized : Vector3.Cross(from, Vector3.right).normalized;
+                side2 = Vector3.Cross(from, side).normalized;
+            }
+            var cols = new List<Collider>();
+            foreach (Collider c in p.FindModelComponents<Collider>()) if (c != null && c.enabled && !c.isTrigger) cols.Add(c);
+            if (cols.Count == 0) return p.partInfo.title + " has no solid shape";
+            Rigidbody rb = p.Rigidbody;
+            Vector3 partGoing = (rb != null ? rb.velocity : Vector3.zero) + (Vector3)Krakensbane.GetFrameVelocity();
+            Vector3 upW = FlightGlobals.getUpAxis(v.mainBody, aim);
+            var said = new System.Text.StringBuilder();
+            int hit = 0;
+            for (int k = 0; k < count; k++)
+            {
+                Vector3 off = count > 1 && spread > 0f ? (side * UnityEngine.Random.Range(-1f, 1f) + side2 * UnityEngine.Random.Range(-1f, 1f)) * spread : Vector3.zero;
+                var ray = new Ray(aim + off + from * 60f, -from);
+                float nearest = float.MaxValue;
+                RaycastHit best = default(RaycastHit);
+                foreach (Collider c in cols)
+                    if (c.Raycast(ray, out RaycastHit h, 120f) && h.distance < nearest) { nearest = h.distance; best = h; }
+                if (nearest == float.MaxValue) { said.Append(" | missed"); continue; }
+                hit++;
+                LastShot = p;
+                float on = Holes.Shot(p, best.point, best.normal, partGoing - from * speed, cal, mass, kind);
+                float height = Vector3.Dot(best.point - v.mainBody.position, upW) - (float)v.mainBody.Radius;
+                said.Append(" | ").Append(Holes.Last).Append(" -> ").Append(on < -1f ? "left as it was, on at " + (-1f - on).ToString("F0") + " m/s"
+                                                                              : on < 0f ? "left as it was" : on.ToString("F0") + " m/s")
+                    .Append(" (struck ").Append(height.ToString("F2")).Append(" m over the sea's level)");
+            }
+            return hit + " of " + count + " struck" + said + " || " + Holes.Readout(p);
+        }
+
+        static Part LastShot;
+
+        /// <summary>(0.9.0) Holes cut into the part's own skin (on, the default) or drawn as marks on it (off): words "on" or "off".</summary>
+        public static string HoleCut(string words)
+        {
+            string w = (words ?? "").Trim().ToLowerInvariant();
+            if (w == "on" || w == "off") Holes.CutIn = w == "on";
+            return "holes " + (Holes.CutIn ? "cut into the skin" : "drawn as marks");
+        }
+
+        /// <summary>(0.9.0) The holes on a part (part= a name, else the one last shot) and what Holes did since the game began.</summary>
+        public static string HoleSay(string words)
+        {
+            string want = Word(words ?? "", "part");
+            Part p = LastShot;
+            Vessel v = FlightGlobals.ActiveVessel;
+            if (want.Length > 0 && v != null)
+                foreach (Part q in v.parts)
+                    if (q != null && q.partInfo != null && q.partInfo.title.IndexOf(want, StringComparison.OrdinalIgnoreCase) >= 0) { p = q; break; }
+            return Holes.Readout(p);
+        }
+
+        static Bounds PartBox(Part p)
+        {
+            bool any = false;
+            var box = new Bounds(Vector3.zero, Vector3.one);
+            foreach (Collider c in p.FindModelComponents<Collider>())
+            {
+                if (c == null || !c.enabled || c.isTrigger) continue;
+                Bounds w = c.bounds;
+                Vector3 e = w.extents;
+                for (int k = 0; k < 8; k++)
+                {
+                    Vector3 l = p.transform.InverseTransformPoint(w.center + new Vector3((k & 1) != 0 ? e.x : -e.x, (k & 2) != 0 ? e.y : -e.y, (k & 4) != 0 ? e.z : -e.z));
+                    if (!any) { box = new Bounds(l, Vector3.zero); any = true; } else box.Encapsulate(l);
+                }
+            }
+            return box;
+        }
+
         static float GrindDepth(Hull hull) => hull.GroundDepth;
 
         /// <summary>
@@ -1032,9 +1174,10 @@ namespace Fragmentation
             if (w == "clear") { Marks.Clear(); return "cleared"; }
             if (w == "mend")
             {
+                // (every craft loaded, since 0.9.0: with a kerbal on EVA flown the torn craft is another)
                 int mended = 0;
-                if (FlightGlobals.ActiveVessel != null)
-                    foreach (Part p in FlightGlobals.ActiveVessel.parts) { Hull h = Hull.Of(p, false); if (h != null) { h.Mend(); mended++; } }
+                foreach (Vessel v in FlightGlobals.VesselsLoaded)
+                    if (v != null) foreach (Part p in v.parts) { Hull h = Hull.Of(p, false); if (h != null) { h.Mend(); mended++; } }
                 return mended + " parts mended";
             }
             if (w == "again") { if (kept == null) return "nothing kept"; Marks.Load(kept); Kept.LoadHulls(kept); return "to be laid again"; }
@@ -1042,6 +1185,251 @@ namespace Fragmentation
         }
 
         static ConfigNode kept;
+
+        // ---- (since 0.9.0) mending on EVA (see Mending)
+
+        /// <summary>
+        /// So many EVA repair kits ("n=4") put in the inventory of the kerbal on EVA being flown, in stacks of up to four in its empty
+        /// slots; "n=0" takes all it carries away. Says what it then carries.
+        /// </summary>
+        public static string Kits(string words)
+        {
+            Vessel v = FlightGlobals.ActiveVessel;
+            if (v == null || !v.isEVA || v.evaController == null) return "no kerbal on EVA is being flown";
+            ModuleInventoryPart inv = v.evaController.ModuleInventoryPartReference;
+            if (inv == null) return "it has no inventory";
+            int n = (int)Num(words, "n", 4f);
+            if (n <= 0) { int had = inv.TotalAmountOfPartStored("evaRepairKit"); if (had > 0) inv.RemoveNPartsFromInventory("evaRepairKit", had, false); }
+            // (a kerbal's two slots come holding its parachute and its jetpack, as in the game: to carry kits, as a player would, it leaves
+            // the parachute behind, then the jetpack)
+            foreach (string aside in new[] { "evaChute", "evaJetpack" })
+            {
+                int free = 0;
+                for (int slot = 0; slot < inv.InventorySlots; slot++) if (inv.IsSlotEmpty(slot)) free++;
+                if (free * 4 >= n) break;
+                for (int slot = 0; slot < inv.InventorySlots; slot++)
+                {
+                    StoredPart sp;
+                    if (inv.storedParts.TryGetValue(slot, out sp) && sp != null && sp.partName == aside) { inv.ClearPartAtSlot(slot); break; }
+                }
+            }
+            for (int slot = 0; slot < inv.InventorySlots && n > 0; slot++)
+            {
+                if (!inv.IsSlotEmpty(slot)) continue;
+                int stack = Math.Min(4, n);
+                if (!inv.StoreCargoPartAtSlot("evaRepairKit", slot)) return "could not put a kit in slot " + slot;
+                if (stack > 1) inv.UpdateStackAmountAtSlot(slot, stack);
+                n -= stack;
+            }
+            var slots = new StringBuilder();
+            for (int slot = 0; slot < inv.InventorySlots; slot++)
+            {
+                StoredPart sp;
+                slots.Append(slot == 0 ? "" : ", ").Append(inv.storedParts.TryGetValue(slot, out sp) && sp != null ? sp.partName + " x" + sp.quantity : "empty");
+            }
+            return v.vesselName + " carries " + Math.Max(0, inv.TotalAmountOfPartStored("evaRepairKit")) + " repair kits" + (n > 0 ? " (" + n + " more had no room)" : "") +
+                "; its Repair skill " + v.VesselValues.RepairSkill.value.ToString("F0") + "; its " + inv.InventorySlots + " slots: " + slots;
+        }
+
+        /// <summary>Every hurt part of the craft near the kerbal flown (within 100 m): what mending it takes, what its button says, how far it is.</summary>
+        public static string Mends(string words)
+        {
+            Vessel a = FlightGlobals.ActiveVessel;
+            if (a == null) return "nothing is being flown";
+            var say = new StringBuilder();
+            foreach (Vessel v in FlightGlobals.VesselsLoaded)
+            {
+                if (v == null) continue;
+                foreach (Part p in v.parts)
+                {
+                    Hull h = Hull.Of(p, false);
+                    if (h == null || !h.Hurt) continue;
+                    float far = Vector3.Distance(p.transform.position, a.transform.position);
+                    if (far > 100f) continue;
+                    Mending.Need n = Mending.Reckon(p, h, p.GetComponent<Hits>());
+                    BaseEvent e = null;
+                    if (p.Events != null) for (int i = 0; i < p.Events.Count; i++) if (p.Events.GetByIndex(i).name == Mending.EventName) e = p.Events.GetByIndex(i);
+                    say.Append(p.partInfo.title).Append(": ").Append(n.can ? n.stars + " stars, " + n.kits + " kits" : "beyond mending").Append(" (").Append(n.what)
+                       .Append("); skin ").Append((h.Left * 100f).ToString("F1")).Append("% there, bent ").Append(h.Bent.ToString("F2")).Append(", ").Append(h.Damage())
+                       .Append("; mass ").Append(p.mass.ToString("F3")).Append(" t; button ").Append(e == null ? "none" : "'" + e.guiName + "' within " + e.unfocusedRange.ToString("F1") + " m")
+                       .Append("; ").Append(far.ToString("F1")).Append(" m off\n");
+                }
+            }
+            return say.Length > 0 ? say.ToString() : "nothing hurt within 100 m";
+        }
+
+        /// <summary>
+        /// The mending button pressed for the kerbal flown, as its menu would ("part=FL-T800"): the nearest hurt part not of the kerbal's
+        /// own whose title has those letters. "stars=1": the stars asked for as in a career, the kerbal taken to have so many.
+        /// </summary>
+        public static string Press(string words)
+        {
+            Part p = NearestHurt(Word(words ?? "", "part"));
+            if (p == null) return "no hurt part like that near";
+            return Mending.Press(p, (int)Num(words, "stars", -1f));
+        }
+
+        /// <summary>The menu of the nearest hurt part with those letters in its title opened ("part=FL-T800"), to see its button; "close" closes it.</summary>
+        public static string Menu(string words)
+        {
+            if (UIPartActionController.Instance == null) return "no menus here";
+            if ((words ?? "").Trim() == "close") { UIPartActionController.Instance.Deselect(true); return "closed"; }
+            Part p = NearestHurt(Word(words ?? "", "part"));
+            if (p == null) return "no hurt part like that near";
+            UIPartActionController.Instance.SpawnPartActionWindow(p);
+            return "opened " + p.partInfo.title + "'s menu";
+        }
+
+        /// <summary>
+        /// A part as it stands ("part=FL-T200", the nearest with those letters in its title, of any craft loaded): its mass and the mass
+        /// it was built with, its colliders and renderers on, whether it has a skin of this mod's and the mending button, and the first
+        /// joint to its parent's stiffness. For seeing a part mended whole come back as it was.
+        /// </summary>
+        public static string PartNow(string words)
+        {
+            Vessel a = FlightGlobals.ActiveVessel;
+            string want = Word(words ?? "", "part");
+            Part best = null;
+            float bestFar = float.MaxValue;
+            foreach (Vessel v in FlightGlobals.VesselsLoaded)
+                if (v != null)
+                    foreach (Part q in v.parts)
+                    {
+                        if (q == null || q.partInfo == null || q.partInfo.title.IndexOf(want, StringComparison.OrdinalIgnoreCase) < 0) continue;
+                        float far = a != null ? Vector3.Distance(q.transform.position, a.transform.position) : 0f;
+                        if (far < bestFar) { bestFar = far; best = q; }
+                    }
+            if (best == null) return "no part like '" + want + "'";
+            Part p = best;
+            int cOn = 0, cAll = 0, rOn = 0, rAll = 0;
+            foreach (Collider c in p.GetComponentsInChildren<Collider>(true)) { if (c == null || c.isTrigger) continue; cAll++; if (c.enabled && c.gameObject.activeInHierarchy) cOn++; }
+            var offNames = new StringBuilder();
+            foreach (Renderer r in p.GetComponentsInChildren<Renderer>(true))
+            {
+                if (r == null) continue;
+                rAll++;
+                if (r.enabled && r.gameObject.activeInHierarchy) rOn++;
+                else if (offNames.Length < 300) offNames.Append(offNames.Length > 0 ? ", " : "").Append(r.gameObject.name);
+            }
+            Hull h = Hull.Of(p, false);
+            Hits hits = p.GetComponent<Hits>();
+            bool button = false;
+            if (p.Events != null) for (int i = 0; i < p.Events.Count; i++) if (p.Events.GetByIndex(i).name == Mending.EventName) button = true;
+            string joint = "no joint";
+            if (p.attachJoint != null && p.attachJoint.joints != null && p.attachJoint.joints.Count > 0 && p.attachJoint.joints[0] != null)
+            {
+                ConfigurableJoint j = p.attachJoint.joints[0];
+                joint = "joint spring " + j.angularXDrive.positionSpring.ToString("G4") + " damper " + j.angularXDrive.positionDamper.ToString("G4") + " (PartJoint stiffness " + p.attachJoint.stiffness.ToString("G4") + ")";
+            }
+            return p.partInfo.title + ": mass " + p.mass.ToString("F4") + " t, built " + p.partInfo.partPrefab.mass.ToString("F4") + ", prefabMass " + p.prefabMass.ToString("F4") +
+                "; colliders on " + cOn + "/" + cAll + ", renderers on " + rOn + "/" + rAll + (offNames.Length > 0 ? " (off: " + offNames + ")" : "") + "; skin " + (h == null ? "none" : (h.Hurt ? "hurt, " : "whole, ") + (h.Left * 100f).ToString("F1") + "% there") +
+                "; button " + (button ? "on" : "off") + "; hits " + (hits == null ? "none" : "damage " + hits.damage.ToString("F2") + " crushed " + hits.crushed.ToString("F2") + " stiffness " + hits.stiffness.ToString("F2") + (hits.leaking ? " leaking" : "")) +
+                "; " + joint + "; " + bestFar.ToString("F1") + " m off";
+        }
+
+        /// <summary>
+        /// (Since 0.9.0) What holds a part to its parent softened as a crash softens it ("part=Crew Cabin damage=0.6": hurt so much, the
+        /// nearest such part of any craft loaded), so that mending it can be seen to stiffen it again. Says the joint's spring before and
+        /// after.
+        /// </summary>
+        public static string Soften(string words)
+        {
+            string want = Word(words ?? "", "part");
+            Part p = want.Length > 0 ? NearestLike(want) : null;
+            if (p == null) return "no part like '" + want + "'";
+            if (p.attachJoint == null || p.attachJoint.joints == null || p.attachJoint.joints.Count == 0 || p.attachJoint.joints[0] == null) return p.partInfo.title + " has no joint to its parent";
+            Hits h = p.GetComponent<Hits>() ?? p.gameObject.AddComponent<Hits>();
+            ConfigurableJoint j = p.attachJoint.joints[0];
+            float before = j.angularXDrive.positionSpring;
+            h.damage = Mathf.Max(h.damage, Num(words, "damage", 0.6f));
+            Crashes.Weaken(h);
+            return p.partInfo.title + ": damage " + h.damage.ToString("F2") + ", stiffness " + h.stiffness.ToString("F2") + "; joint spring " + before.ToString("G4") +
+                " -> " + j.angularXDrive.positionSpring.ToString("G4") + " damper " + j.angularXDrive.positionDamper.ToString("G4");
+        }
+
+        /// <summary>
+        /// (Since 0.9.0) A part's glow ("part=Crew Cabin"): each of its renderers (on or off, its materials, their own glow and the
+        /// glow its property block gives), each colour changer (its property, its colour now, its renderers), and its torn drawing's.
+        /// </summary>
+        public static string Glows(string words)
+        {
+            string want = Word(words ?? "", "part");
+            Part p = want.Length > 0 ? NearestLike(want) : null;
+            if (p == null) return "no part like '" + want + "'";
+            int id = Shader.PropertyToID("_EmissiveColor");
+            var said = new StringBuilder(p.partInfo.title + ":");
+            var b = new MaterialPropertyBlock();
+            foreach (Renderer r in p.GetComponentsInChildren<Renderer>(true))
+            {
+                if (r == null) continue;
+                r.GetPropertyBlock(b);
+                said.Append(" [").Append(r.gameObject.name).Append(r.enabled && r.gameObject.activeInHierarchy ? " on" : " off").Append(" block ").Append(b.GetColor(id));
+                foreach (Material m in r.sharedMaterials)
+                    if (m != null) said.Append(" | ").Append(m.name).Append(" (").Append(m.shader != null ? m.shader.name : "?").Append(")").Append(m.HasProperty(id) ? " own " + m.GetColor(id) : " no glow");
+                said.Append("]");
+            }
+            var colour = typeof(ModuleColorChanger).GetField("color", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
+            var lit = typeof(ModuleColorChanger).GetField("renderers", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
+            foreach (ModuleColorChanger c in p.FindModulesImplementing<ModuleColorChanger>())
+            {
+                said.Append(" {changer ").Append(c.shaderProperty).Append(" colour ").Append(colour != null ? colour.GetValue(c) : "?").Append(" renderers");
+                if (lit != null && lit.GetValue(c) is List<Renderer> rs) foreach (Renderer r in rs) said.Append(" ").Append(r != null ? r.gameObject.name : "null");
+                said.Append("}");
+            }
+            Hull h = Hull.Of(p, false);
+            said.Append(" drawing:").Append(h != null ? h.GlowSaid() : " none");
+            return said.ToString();
+        }
+
+        /// <summary>The flight camera turned about a part ("part=FL-T200", the nearest with those letters of any craft loaded), or about the
+        /// craft flown again (no part).</summary>
+        public static string Watch(string words)
+        {
+            if (FlightCamera.fetch == null) return "no flight camera";
+            string want = Word(words ?? "", "part");
+            if (want.Length == 0) { FlightCamera.fetch.TargetActiveVessel(); return "watching the craft flown"; }
+            Part p = NearestLike(want);
+            if (p == null) return "no part like '" + want + "'";
+            FlightCamera.fetch.SetTargetPart(p);
+            return "watching " + p.partInfo.title;
+        }
+
+        static Part NearestLike(string want)
+        {
+            Vessel a = FlightGlobals.ActiveVessel;
+            Part best = null;
+            float bestFar = float.MaxValue;
+            foreach (Vessel v in FlightGlobals.VesselsLoaded)
+                if (v != null)
+                    foreach (Part q in v.parts)
+                    {
+                        if (q == null || q.partInfo == null || q.partInfo.title.IndexOf(want, StringComparison.OrdinalIgnoreCase) < 0) continue;
+                        float far = a != null ? Vector3.Distance(q.transform.position, a.transform.position) : 0f;
+                        if (far < bestFar) { bestFar = far; best = q; }
+                    }
+            return best;
+        }
+
+        static Part NearestHurt(string want)
+        {
+            Vessel a = FlightGlobals.ActiveVessel;
+            if (a == null) return null;
+            Part best = null;
+            float bestFar = float.MaxValue;
+            foreach (Vessel v in FlightGlobals.VesselsLoaded)
+            {
+                if (v == null || v == a) continue;
+                foreach (Part p in v.parts)
+                {
+                    if (p == null || p.partInfo == null || (want.Length > 0 && p.partInfo.title.IndexOf(want, StringComparison.OrdinalIgnoreCase) < 0)) continue;
+                    Hull h = Hull.Of(p, false);
+                    if (h == null || !h.Hurt) continue;
+                    float far = Vector3.Distance(p.transform.position, a.transform.position);
+                    if (far < bestFar) { bestFar = far; best = p; }
+                }
+            }
+            return best;
+        }
 
         public static string Leak(string words)
         {
@@ -1065,7 +1453,8 @@ namespace Fragmentation
                 Hits h = p.GetComponent<Hits>() ?? p.gameObject.AddComponent<Hits>();
                 h.part = p;
                 float side = Num(words, "side", 1f);
-                HullPlan plan = HullPlan.For(p);
+                Hull had = p.GetComponent<Hull>();
+                HullPlan plan = had != null && had.plan != null ? had.plan : HullPlan.For(p);
                 float half = plan != null && plan.ready ? 0.5f * (plan.hi.x - plan.lo.x) : 0.6f;
                 Vector3 hole = p.transform.position + p.transform.right * (side * half);
                 // ("empty=Oxidizer": that resource (any whose name has those letters, '_' for a space) let out of it first, to see the same
@@ -1095,6 +1484,88 @@ namespace Fragmentation
         public static string Hulls() => Hulls("");
 
         /// <summary>The same, with "all": of every craft near, what is left of each part, how deep it was ground and crushed, how far it slid on what.</summary>
+        /// <summary>
+        /// (0.9.0) "part words": the panels the flown craft's first part whose title holds those words is cut into, written to
+        /// panels_(title)_(seams).txt in the game's folder for ksp/build/panels_view.py to draw: a line for the part (its title,
+        /// whether its joins were cut along, what it was taken to be, its panels and its size), then a line a triangle: its three
+        /// corners in the part's axes, its panel, its panel's bay and mesh.
+        /// </summary>
+        public static string Panels(string words)
+        {
+            Vessel flown = FlightGlobals.ActiveVessel;
+            if (flown == null) return "nothing is being flown";
+            string want = (words ?? "").Trim();
+            Part p = null;
+            foreach (Part q in flown.parts) if (q != null && q.partInfo != null && q.partInfo.title.IndexOf(want, StringComparison.OrdinalIgnoreCase) >= 0) { p = q; break; }
+            if (p == null) return "no part like '" + want + "'";
+            Hits hits = p.GetComponent<Hits>();
+            HullPlan plan = hits != null && hits.plan != null ? hits.plan : HullPlan.For(p);
+            if (plan == null) return p.partInfo.title + ": nothing to read";
+            if (!plan.ready) return p.partInfo.title + ": " + (plan.failed ? "failed (" + plan.problem + ")" : "being cut");
+            var cellOfTri = new int[plan.p.Length / 3];
+            for (int c = 0; c < plan.cells.Length; c++) foreach (int k in plan.cells[c].tris) cellOfTri[k] = c;
+            var sb = new StringBuilder();
+            sb.Append(p.partInfo.title).Append('\t').Append(Crashes.Seams > 0.5f ? 1 : 0).Append('\t').Append(plan.seams.Length > 0 ? plan.seams : "-").Append('\t').Append(plan.cells.Length)
+              .Append('\t').Append((plan.hi - plan.lo).ToString("F3")).Append('\n');
+            for (int k = 0; k < cellOfTri.Length; k++)
+            {
+                for (int c = 0; c < 3; c++) { Vector3 v = plan.p[k * 3 + c]; sb.Append(v.x.ToString("F4", CultureInfo.InvariantCulture)).Append(' ').Append(v.y.ToString("F4", CultureInfo.InvariantCulture)).Append(' ').Append(v.z.ToString("F4", CultureInfo.InvariantCulture)).Append(' '); }
+                HullPlan.Cell cell = plan.cells[cellOfTri[k]];
+                sb.Append(cellOfTri[k]).Append(' ').Append(cell.bay).Append(' ').Append(cell.comp).Append('\n');
+            }
+            string safe = System.Text.RegularExpressions.Regex.Replace(p.partInfo.title, "[^A-Za-z0-9]+", "_").Trim('_');
+            string path = System.IO.Path.Combine(KSPUtil.ApplicationRootPath, "panels_" + safe + "_" + (Crashes.Seams > 0.5f ? 1 : 0) + ".txt");
+            System.IO.File.WriteAllText(path, sb.ToString());
+            return p.partInfo.title + ": " + plan.cells.Length + " panels" + (plan.seams.Length > 0 ? " (" + plan.seams + ")" : "") + ", written to " + path;
+        }
+
+        /// <summary>
+        /// (0.9.0) "mark": the pieces made from now on are the ones written next; "write name": those pieces (Fragmentation's, not its
+        /// bits), each a line a triangle in the game's axes about their middle, with the piece's number, to pieces_(name).txt in the
+        /// game's folder, for ksp/build/pieces_view.py: how a part came apart, its pieces still about where they broke off.
+        /// </summary>
+        public static string Pieces(string words)
+        {
+            string w = (words ?? "").Trim();
+            if (w.Equals("mark", StringComparison.OrdinalIgnoreCase)) { piecesMark = Piece.LastId; return "pieces after number " + piecesMark + " to be written"; }
+            string name = w.StartsWith("write", StringComparison.OrdinalIgnoreCase) ? w.Substring(5).Trim() : w;
+            if (name.Length == 0) name = "pieces";
+            var mine = new List<Piece>();
+            foreach (Piece pc in Piece.All) if (pc != null && pc.id > piecesMark && pc.mesh != null && pc.filter != null) mine.Add(pc);
+            if (mine.Count == 0) return "no pieces made since number " + piecesMark;
+            Vector3 mid = Vector3.zero;
+            foreach (Piece pc in mine) mid += pc.filter.transform.position;
+            mid /= mine.Count;
+            var sb = new StringBuilder();
+            sb.Append(name).Append('\t').Append(mine.Count).Append('\t').Append(Crashes.Seams > 0.5f ? 1 : 0).Append('\n');
+            int tris = 0;
+            foreach (Piece pc in mine)
+            {
+                Vector3[] v = pc.mesh.vertices;
+                Transform t = pc.filter.transform;
+                for (int sub = 0; sub < pc.mesh.subMeshCount; sub++)
+                {
+                    int[] ix = pc.mesh.GetTriangles(sub);
+                    for (int k = 0; k + 2 < ix.Length; k += 3)
+                    {
+                        for (int c = 0; c < 3; c++)
+                        {
+                            Vector3 q = t.TransformPoint(v[ix[k + c]]) - mid;
+                            sb.Append(q.x.ToString("F4", CultureInfo.InvariantCulture)).Append(' ').Append(q.y.ToString("F4", CultureInfo.InvariantCulture)).Append(' ').Append(q.z.ToString("F4", CultureInfo.InvariantCulture)).Append(' ');
+                        }
+                        sb.Append(pc.id).Append(' ').Append(sub).Append('\n');
+                        tris++;
+                    }
+                }
+            }
+            string safe = System.Text.RegularExpressions.Regex.Replace(name, "[^A-Za-z0-9]+", "_").Trim('_');
+            string path = System.IO.Path.Combine(KSPUtil.ApplicationRootPath, "pieces_" + safe + ".txt");
+            System.IO.File.WriteAllText(path, sb.ToString());
+            return mine.Count + " pieces, " + tris + " triangles, written to " + path;
+        }
+
+        static int piecesMark;
+
         public static string Hulls(string words)
         {
             Vessel flown = FlightGlobals.ActiveVessel;

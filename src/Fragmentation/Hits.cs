@@ -22,6 +22,9 @@ namespace Fragmentation
         public bool inWater;                // (since 0.3.0) under the water's surface, as last looked: a blow is reckoned as it goes in, see Crashes.Water
         public int shed;                    // pieces it has lost while scraping along
         public float stiffness = 1f;        // what is left of the stiffness of what holds it to its parent (see Crashes.Weaken)
+        // (since 0.9.0) the drives of the joints that hold it to its parent as they were before it was first softened, each [x, yz], put
+        // back when it is mended (see Crashes.Stiffen); joints the game has made afresh since are not in it (they are as the game made them)
+        internal readonly System.Collections.Generic.Dictionary<ConfigurableJoint, JointDrive[]> drives = new System.Collections.Generic.Dictionary<ConfigurableJoint, JointDrive[]>();
         public float shedDue;
         public float lastTouch = -100f;     // when it last touched anything (Time.fixedTime)
         public float firstTouch = -100f;

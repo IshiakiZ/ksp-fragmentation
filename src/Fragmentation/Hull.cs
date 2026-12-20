@@ -26,7 +26,7 @@ namespace Fragmentation
     /// skin as soon as any of it is gone (so that a tank that has lost its underside sits lower, and a torn one no longer
     /// rolls), and its mass goes down with its skin.
     /// </summary>
-    public sealed class Hull : MonoBehaviour
+    public sealed partial class Hull : MonoBehaviour
     {
         struct Crush { public Vector3 at, way; public float depth, zone; }
         struct Dent { public Vector3 at, way; public float depth, radius; }
@@ -55,6 +55,8 @@ namespace Fragmentation
         readonly List<Collider> hidden = new List<Collider>();
         readonly List<Renderer> hiddenRenderers = new List<Renderer>();
         float prefabMass = -1f;
+        bool mended;                         // (since 0.9.0) mended whole: going, and nothing more to draw or keep (see Mend)
+        float offerDue;                      // (since 0.9.0) when the button for mending it on EVA is next brought up to date (see Mending)
         bool dirty;                          // something to draw afresh: the shape of some panels (see reshape), or which panels there are (topology)
         bool topology = true;
         bool[] reshape;                      // the panels whose corners are to be worked out again
@@ -68,6 +70,8 @@ namespace Fragmentation
 
         // ---- the skin as last drawn, in the part's axes (each corner of each triangle)
         Vector3[] pos, nrm;
+        Vector3[] rest, restN;               // (0.9.0) its skin unbroken, in the part's axes as its meshes sit (the plan's, or Repose's)
+        Matrix4x4[] posedAs;                 // (0.9.0) how its meshes sat in the part when rest was laid out
         // ---- what the mesh is made from: each corner outside, the same inside, then the torn edges. Shared by every part's skin (each
         // redrawing fills them afresh from its own corners): a megabyte or more each, they were made for every torn part, and so much made
         // at once in a crash brought the garbage collector's long pauses on sooner
@@ -79,6 +83,15 @@ namespace Fragmentation
         static Material inside;
         static readonly int ColorId = Shader.PropertyToID("_Color");
         MaterialPropertyBlock block;
+
+        // (Since 0.9.0) The glow the game gives the part's own renderers (a cabin's windows lit or dark: ModuleColorChanger, through the
+        // part's property block) carried over to the panels drawn from them. The drawing's materials are the part's own, whose glow left
+        // to itself is the material's (lit): until 0.9.0 a torn cabin's windows shone whatever its lights were doing.
+        ModuleColorChanger[] slotGlow;        // (the changer that lights each slot's renderer, or null; null for none at all)
+        Color[] glowSet;                      // (what each slot's glow was last given)
+        int[] subSlot;                        // (each submesh of the drawing: its slot, -1 for the inside; and whether it is blackened)
+        bool[] subBurnt;
+        static System.Reflection.FieldInfo changerColour, changerRenderers;
 
         public float Left => plan != null && plan.area > 0f ? leftArea / plan.area : 1f;
 
@@ -98,17 +111,57 @@ namespace Fragmentation
             return "ground away " + ground.ToString("F2") + " m, crushed " + crushed.ToString("F2") + " m, dents " + dents.Count + ", bite " + bite.ToString("F2");
         }
         public bool Gone(int cell) => gone[cell];
+
+        /// <summary>(Since 0.9.0) Whether anything has happened to this skin that mending would undo (see Mending): a panel gone or
+        /// blackened, a crush, a dent, a flap bent back, a bite into the ground.</summary>
+        public bool Hurt
+        {
+            get
+            {
+                if (mended || gone == null) return false;
+                if (crushes.Count > 0 || dents.Count > 0 || peels.Count > 0 || bite > 0.001f || shots.Count > 0) return true;
+                for (int ci = 0; ci < gone.Length; ci++) if (gone[ci] || burnt[ci]) return true;
+                return false;
+            }
+        }
+
+        /// <summary>(Since 0.9.0) Whether any of its panels are gone.</summary>
+        public bool PanelsGone
+        {
+            get
+            {
+                if (gone == null) return false;
+                for (int ci = 0; ci < gone.Length; ci++) if (gone[ci]) return true;
+                return false;
+            }
+        }
+
+        /// <summary>(Since 0.9.0) How far it is pushed in at worst, against its size that way, 0 to 1: the deepest crush (not the ground's
+        /// grinding, which takes skin off: see Left), the deepest dent.</summary>
+        public float Bent
+        {
+            get
+            {
+                if (plan == null) return 0f;
+                float b = 0f;
+                foreach (Crush c in crushes) if (c.zone > 0.05f) b = Mathf.Max(b, c.depth / Mathf.Max(0.05f, Extent(c.way)));
+                foreach (Dent d in dents) b = Mathf.Max(b, d.depth / Mathf.Max(0.05f, plan.size));
+                return Mathf.Clamp01(b);
+            }
+        }
         public int Cells => plan.cells.Length;
 
         /// <summary>The hull of a part, made now if its plan is ready and it has none. Null where the part cannot be torn (nothing could be read of it, or its plan is not ready yet).</summary>
-        public static Hull Of(Part p, bool make = true)
+        public static Hull Of(Part p, bool make = true, HullPlan kept = null)
         {
             if (p == null) return null;
             Hull h = p.GetComponent<Hull>();
             if (h != null || !make) return h;
             HullPlan plan = HullPlan.For(p);
-            if (plan == null || !plan.ready) return null;
             List<MeshFilter> filters = HullPlan.Drawn(p);
+            // ((0.9.0) the plan it was armed with, if its own kind's is not cut (yet, or again) and its meshes are the same)
+            if ((plan == null || !plan.ready) && kept != null && kept.Fits(filters)) plan = kept;
+            if (plan == null || !plan.ready) return null;
             if (filters.Count != plan.filters) return null;           // (it has changed since: a variant switched, a shroud cast off)
             h = p.gameObject.AddComponent<Hull>();
             if (!h.Begin(p, plan, filters)) { Destroy(h); return null; }
@@ -133,14 +186,144 @@ namespace Fragmentation
                 slotColours[s] = m != null && m.HasProperty(ColorId) ? m.GetColor(ColorId) : Color.white;
                 Paints.Ask(m);              // (its paint read for its shreds, if it was not when the craft was first flown: see Paints)
             }
+            FindGlows(filters);
             foreach (MeshFilter f in filters) { MeshRenderer r = f.GetComponent<MeshRenderer>(); if (r != null) hiddenRenderers.Add(r); }
+            Repose(filters);
             pos = new Vector3[plan.p.Length];
             nrm = new Vector3[plan.p.Length];
-            Array.Copy(plan.p, pos, pos.Length);
-            Array.Copy(plan.n, nrm, nrm.Length);
+            Array.Copy(rest, pos, pos.Length);
+            Array.Copy(restN, nrm, nrm.Length);
             reshape = new bool[plan.cells.Length];
             for (int ci = 0; ci < reshape.Length; ci++) reshape[ci] = true;
             return true;
+        }
+
+        /// <summary>
+        /// (0.9.0) Its unbroken skin laid out as its meshes sit in the part now. A part's panels are cut once for its kind, whatever the
+        /// pose of the meshes that move in it (a control surface deflected, a strut's piston, a nozzle on its gimbal); a mesh that has
+        /// moved since is moved here, its triangles with it. True if anything was laid out again. The panels' middles and bounds stay
+        /// the plan's, a few centimetres out for a moved mesh, for where blows fall.
+        /// </summary>
+        bool Repose(List<MeshFilter> filters)
+        {
+            Matrix4x4[] cut = plan.poses;
+            if (cut == null || filters == null || filters.Count != cut.Length)
+            {
+                if (rest == null) { rest = plan.p; restN = plan.n; }
+                return false;
+            }
+            Matrix4x4 toPart = part.transform.worldToLocalMatrix;
+            var now = new Matrix4x4[filters.Count];
+            bool changed = posedAs == null, any = false;
+            bool[] moved = new bool[filters.Count];
+            for (int f = 0; f < filters.Count; f++)
+            {
+                now[f] = filters[f] != null ? toPart * filters[f].transform.localToWorldMatrix : cut[f];
+                if (posedAs != null && !Near(now[f], posedAs[f])) changed = true;
+                if (!Near(now[f], cut[f])) { moved[f] = true; any = true; }
+            }
+            if (!changed && rest != null) return false;
+            posedAs = now;
+            if (!any) { rest = plan.p; restN = plan.n; return true; }
+            var d = new Matrix4x4[filters.Count];
+            for (int f = 0; f < filters.Count; f++) if (moved[f]) d[f] = now[f] * cut[f].inverse;
+            rest = new Vector3[plan.p.Length];
+            restN = new Vector3[plan.n.Length];
+            int T = plan.slot.Length;
+            for (int k = 0; k < T; k++)
+            {
+                int f = plan.slotFilter[plan.slot[k]];
+                bool m = f >= 0 && f < moved.Length && moved[f];
+                for (int c = 0; c < 3; c++)
+                {
+                    int i = k * 3 + c;
+                    if (!m) { rest[i] = plan.p[i]; restN[i] = plan.n[i]; continue; }
+                    rest[i] = d[f].MultiplyPoint3x4(plan.p[i]);
+                    Vector3 nn = d[f].MultiplyVector(plan.n[i]);
+                    restN[i] = nn.sqrMagnitude > 1e-12f ? nn.normalized : plan.n[i];
+                }
+            }
+            return true;
+        }
+
+        /// <summary>Two poses of a mesh in its part the same, to two millimetres and a tenth of a degree.</summary>
+        static bool Near(Matrix4x4 a, Matrix4x4 b)
+        {
+            for (int e = 0; e < 16; e++) if (Mathf.Abs(a[e] - b[e]) > 0.002f) return false;
+            return true;
+        }
+
+        /// <summary>(Since 0.9.0) Which of the part's colour changers lights each slot's renderer (see slotGlow).</summary>
+        void FindGlows(List<MeshFilter> filters)
+        {
+            slotGlow = null;
+            List<ModuleColorChanger> changers = part.FindModulesImplementing<ModuleColorChanger>();
+            if (changers == null || changers.Count == 0) return;
+            if (changerColour == null || changerRenderers == null)
+            {
+                const System.Reflection.BindingFlags inner = System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance;
+                changerColour = typeof(ModuleColorChanger).GetField("color", inner);
+                changerRenderers = typeof(ModuleColorChanger).GetField("renderers", inner);
+                if (changerColour == null || changerRenderers == null) return;
+            }
+            for (int s = 0; s < slotMats.Length; s++)
+            {
+                Renderer r = filters[plan.slotFilter[s]].GetComponent<MeshRenderer>();
+                foreach (ModuleColorChanger c in changers)
+                {
+                    if (c == null || string.IsNullOrEmpty(c.shaderProperty) || !(changerRenderers.GetValue(c) is List<Renderer> lit) || !lit.Contains(r)) continue;
+                    if (slotGlow == null) { slotGlow = new ModuleColorChanger[slotMats.Length]; glowSet = new Color[slotMats.Length]; }
+                    slotGlow[s] = c;
+                    break;
+                }
+            }
+        }
+
+        /// <summary>(Since 0.9.0) A submesh's glow as its renderer's changer has it now (a blackened panel's dimmed by the soot).</summary>
+        void Glow(MaterialPropertyBlock b, int sub)
+        {
+            if (slotGlow == null || subSlot == null || sub >= subSlot.Length) return;
+            int s = subSlot[sub];
+            if (s < 0 || slotGlow[s] == null) return;
+            Color c = (Color)changerColour.GetValue(slotGlow[s]);
+            glowSet[s] = c;
+            b.SetColor(slotGlow[s].shaderPropertyInt, subBurnt[sub] ? c * 0.3f : c);
+        }
+
+#if DEV
+        /// <summary>(Development build) What each of the drawing's submeshes was given for its glow, and from which changer.</summary>
+        internal string GlowSaid()
+        {
+            if (drawn == null || subSlot == null) return "not drawn";
+            var said = new System.Text.StringBuilder();
+            var b = new MaterialPropertyBlock();
+            for (int sub = 0; sub < subSlot.Length; sub++)
+            {
+                int sl = subSlot[sub];
+                drawn.GetPropertyBlock(b, sub);
+                Material m = sub < drawn.sharedMaterials.Length ? drawn.sharedMaterials[sub] : null;
+                said.Append(" [sub ").Append(sub).Append(" slot ").Append(sl).Append(subBurnt[sub] ? " burnt" : "").Append(" ").Append(m != null ? m.name : "null")
+                    .Append(slotGlow != null && sl >= 0 && slotGlow[sl] != null ? " lit by " + slotGlow[sl].shaderProperty + " block " + b.GetColor(slotGlow[sl].shaderPropertyInt) : " unlit").Append("]");
+            }
+            return said.ToString();
+        }
+#endif
+
+        /// <summary>(Since 0.9.0) The glow followed while it is drawn torn: its lights switched on or off, as they fade.</summary>
+        void FollowGlows()
+        {
+            bool changed = false;
+            for (int s = 0; s < slotGlow.Length && !changed; s++)
+                if (slotGlow[s] != null && (Color)changerColour.GetValue(slotGlow[s]) != glowSet[s]) changed = true;
+            if (!changed) return;
+            block = block ?? new MaterialPropertyBlock();
+            for (int sub = 0; sub < subSlot.Length; sub++)
+            {
+                if (subSlot[sub] < 0 || slotGlow[subSlot[sub]] == null) continue;
+                drawn.GetPropertyBlock(block, sub);
+                Glow(block, sub);
+                drawn.SetPropertyBlock(block, sub);
+            }
         }
 
         // ================================================================== what happens to it
@@ -150,8 +333,22 @@ namespace Fragmentation
         {
             if (shown) return;
             shown = true;
-            // (drawn ahead while the craft was watched: only what has been struck since is drawn again; see Prepare)
-            if (prepared) { dirty = true; shapeDue = 0f; return; }
+            // (drawn ahead while the craft was watched: only what has been struck since is drawn again; see Prepare. (0.9.0) Unless
+            // its moving meshes have moved since: then all of it, where they are now)
+            if (prepared)
+            {
+                try
+                {
+                    if (Repose(HullPlan.Drawn(part)))
+                    {
+                        Array.Copy(rest, pos, pos.Length);
+                        Array.Copy(restN, nrm, nrm.Length);
+                        for (int ci = 0; ci < reshape.Length; ci++) reshape[ci] = true;
+                    }
+                }
+                catch (Exception) { }
+                dirty = true; shapeDue = 0f; return;
+            }
             Make();
         }
 
@@ -503,7 +700,7 @@ namespace Fragmentation
         /// </summary>
         public ConfigNode Saved()
         {
-            if (part == null || (!shown && crushes.Count == 0 && dents.Count == 0)) return null;
+            if (part == null || mended || (!shown && crushes.Count == 0 && dents.Count == 0)) return null;
             var n = new ConfigNode("HULL");
             n.AddValue("part", part.persistentId);
             n.AddValue("name", part.partInfo != null ? part.partInfo.name : part.name);
@@ -517,6 +714,7 @@ namespace Fragmentation
             foreach (KeyValuePair<int, Peel> pe in peels) n.AddValue("peel", pe.Key + " " + V(pe.Value.hinge) + " " + V(pe.Value.axis) + " " + F(pe.Value.angle));
             n.AddValue("bite", F(bite) + " " + V(biteWay));
             n.AddValue("boxed", boxed || wantBox);
+            SaveHoles(n);
             return n;
         }
 
@@ -537,6 +735,7 @@ namespace Fragmentation
             foreach (string s in n.GetValues("peel")) { float[] v = Floats(s); if (v.Length >= 8 && (int)v[0] < gone.Length) peels[(int)v[0]] = new Peel { hinge = new Vector3(v[1], v[2], v[3]), axis = new Vector3(v[4], v[5], v[6]), angle = v[7] }; }
             float[] bw = Floats(n.GetValue("bite"));
             if (bw.Length >= 4) { bite = bw[0]; biteWay = new Vector3(bw[1], bw[2], bw[3]); }
+            RestoreHoles(n);
             for (int ci = 0; ci < reshape.Length; ci++) reshape[ci] = true;
             measured = false; shapeStale = true; topology = true; dirty = true;
             Show();
@@ -574,11 +773,11 @@ namespace Fragmentation
             {
                 int o = c.edgeOther[e];
                 if (o < 0 || gone[o] || peels.ContainsKey(o)) continue;
-                float l = (plan.p[c.edgeA[e]] - plan.p[c.edgeB[e]]).sqrMagnitude;
+                float l = (rest[c.edgeA[e]] - rest[c.edgeB[e]]).sqrMagnitude;
                 if (l > longest) { longest = l; best = e; }
             }
             if (best < 0) return;
-            Vector3 a = plan.p[c.edgeA[best]], b = plan.p[c.edgeB[best]];
+            Vector3 a = rest[c.edgeA[best]], b = rest[c.edgeB[best]];
             Vector3 axis = (b - a).normalized;
             // (outwards: so that the far side of the panel goes the way the panel faces)
             Vector3 lever = c.mid - a;
@@ -632,7 +831,14 @@ namespace Fragmentation
 
         void Update()
         {
-            if (plan == null || part == null) return;
+            if (plan == null || part == null || mended) return;
+            // ((2026-12-18) new holes' stretches asked of the worker at once, and drawn at the next drawing after it has cut them)
+            if (patchesDue) AskCuts();
+            if (!dirty && jobs.Count > 0 && CutsReady()) dirty = true;
+            // (since 0.9.0: the button for mending it on EVA, put on its menu and kept saying what it takes, twice a second)
+            if (shown && Time.unscaledTime >= offerDue) { offerDue = Time.unscaledTime + 0.5f; Mending.Offer(this); }
+            // (and the glow of its windows kept as its lights have it)
+            if (shown && slotGlow != null && subSlot != null && drawn != null) FollowGlows();
             // (the guard is made afresh whenever the part comes off the rails, and forgets what it was told)
             if (GuardSq > 0f && part.collisionEnhancer != null && part.collisionEnhancer.instanceMinDistSqr != GuardSq) part.collisionEnhancer.instanceMinDistSqr = GuardSq;
             // (and measured again five times a second: the hull is set into the ground by its bite, and made again as panels come off)
@@ -863,7 +1069,7 @@ namespace Fragmentation
                     for (int q = 0; q < 3; q++)
                     {
                         int j = i + q;
-                        pos[j] = plan.p[j]; nrm[j] = plan.n[j];
+                        pos[j] = rest[j]; nrm[j] = restN[j];
                     }
                 }
                 return;
@@ -884,7 +1090,7 @@ namespace Fragmentation
                 for (int q = 0; q < 3; q++)
                 {
                     int j = i + q;
-                    Vector3 x = plan.p[j], n = plan.n[j];
+                    Vector3 x = rest[j], n = restN[j];
                     float dx = 0f, dy = 0f, dz = 0f, crumple = 0f;
                     for (int a = 0; a < nc; a++)
                     {
@@ -929,10 +1135,10 @@ namespace Fragmentation
                 }
                 Vector3 p0 = pos[i], p1 = pos[i + 1], p2 = pos[i + 2];
                 Vector3 face = Vector3.Cross(p1 - p0, p2 - p0);
-                face = face.sqrMagnitude > 1e-14f ? face.normalized : plan.n[i];
-                nrm[i] = Blend(turned ? turn * plan.n[i] : plan.n[i], face, m0);
-                nrm[i + 1] = Blend(turned ? turn * plan.n[i + 1] : plan.n[i + 1], face, m1);
-                nrm[i + 2] = Blend(turned ? turn * plan.n[i + 2] : plan.n[i + 2], face, m2);
+                face = face.sqrMagnitude > 1e-14f ? face.normalized : restN[i];
+                nrm[i] = Blend(turned ? turn * restN[i] : restN[i], face, m0);
+                nrm[i + 1] = Blend(turned ? turn * restN[i + 1] : restN[i + 1], face, m1);
+                nrm[i + 2] = Blend(turned ? turn * restN[i + 2] : restN[i + 2], face, m2);
             }
         }
 
@@ -945,9 +1151,14 @@ namespace Fragmentation
         {
             dirty = false;
             if (mesh == null) return;
+            // ((2026-12-18) the stretches of skin cut about new holes, taken in from the worker that cut them: see Hull.Holes)
+            if (patchesDue) AskCuts();
+            if (jobs.Count > 0 && TakeCuts()) LayOutPatches();
             int V = plan.p.Length, slots = slotMats.Length;
             float th = plan.thick;
-            if (vb == null || vb.Length < V * 2 + 4096) Grow(V * 2 + 4096);
+            // (the corners: the plan's outside, the same inside, the cut stretches' outside and inside and their torn edges; then the torn edges of the panels)
+            int P = patchCorners, fixedEnd = V * 2 + P * 2 + patchStrips * 4;
+            if (vb == null || vb.Length < fixedEnd + 4096) Grow(fixedEnd + 4096);
             // ---- where the corners of the panels that were touched are now
             long t0 = System.Diagnostics.Stopwatch.GetTimestamp();
             for (int ci = 0; ci < gone.Length; ci++)
@@ -963,10 +1174,12 @@ namespace Fragmentation
                 vb[i] = p; nb[i] = n;
                 vb[V + i] = new Vector3(p.x - n.x * th, p.y - n.y * th, p.z - n.z * th); nb[V + i] = new Vector3(-n.x, -n.y, -n.z);
             }
+            if (P > 0 || patchStrips > 0) WritePatches(V, th);
             long t1 = System.Diagnostics.Stopwatch.GetTimestamp();
             if (inside == null) inside = Inside();
-            bool open = leftArea < plan.area * 0.9999f || peels.Count > 0;
-            int count = slots * 2 + 1;
+            bool open = leftArea < plan.area * 0.9999f || peels.Count > 0 || holesOpen;
+            // (the lists: each paint, the same blackened, the same scorched (about a hole), a hole's dark hollow, and the inside and torn edges)
+            int count = slots * 3 + 2;
             if (lists == null || lists.Length != count) { lists = new List<int>[count]; for (int s2 = 0; s2 < count; s2++) lists[s2] = new List<int>(); topology = true; }
             List<int> inner = lists[count - 1];
             int was = vertexCount;
@@ -981,18 +1194,20 @@ namespace Fragmentation
                     bool black = burnt[ci];
                     foreach (int k in plan.cells[ci].tris)
                     {
+                        if (drawnOf != null && drawnOf[k] != null) continue;      // (drawn by the stretch cut from it)
                         int i = k * 3;
                         List<int> outer = lists[plan.slot[k] + (black ? slots : 0)];
                         outer.Add(i); outer.Add(i + 1); outer.Add(i + 2);
                         if (open) { inner.Add(V + i); inner.Add(V + i + 2); inner.Add(V + i + 1); }
                     }
                 }
+                if (P > 0 || patchStrips > 0) ListPatches(V, slots, open);
                 innerOwn = inner.Count;
             }
             else if (edges && inner.Count > innerOwn) inner.RemoveRange(innerOwn, inner.Count - innerOwn);    // (the inside's own triangles kept; the edges made again)
             if (edges)
             {
-                int strips = V * 2;
+                int strips = fixedEnd;
                 for (int ci = 0; ci < gone.Length; ci++)
                 {
                     if (gone[ci]) continue;
@@ -1019,7 +1234,7 @@ namespace Fragmentation
                 }
                 vertexCount = strips;
             }
-            else if (topology || vertexCount == 0) vertexCount = V * 2;
+            else if (topology || vertexCount == 0 || vertexCount != fixedEnd) vertexCount = fixedEnd;
             long t2 = System.Diagnostics.Stopwatch.GetTimestamp();
             // (which triangles there are changed: the mesh is laid out afresh; only corners moved: their places are handed over again, and nothing else)
             bool relist = topology || edges || vertexCount != was;
@@ -1030,6 +1245,7 @@ namespace Fragmentation
             if (relist)
             {
                 PlanUV(V);
+                if (P > 0 || patchStrips > 0) PatchUV(V);
                 mesh.SetUVs(0, ub, 0, vertexCount);
                 mesh.SetTangents(tb, 0, vertexCount);
                 // ---- only the lists that have something in them, each with its material
@@ -1038,19 +1254,26 @@ namespace Fragmentation
                 mesh.subMeshCount = Mathf.Max(1, used);
                 var mats = new Material[Mathf.Max(1, used)];
                 var tints = new Color[mats.Length];
+                subSlot = new int[mats.Length];
+                subBurnt = new bool[mats.Length];
+                for (int k = 0; k < subSlot.Length; k++) subSlot[k] = -1;
                 int sub = 0;
                 for (int s2 = 0; s2 < count; s2++)
                 {
                     if (lists[s2].Count == 0) continue;
                     mesh.SetTriangles(lists[s2], sub, false);
                     if (s2 == count - 1) { mats[sub] = inside; tints[sub] = new Color(0.86f, 0.85f, 0.82f, 1f); }
+                    else if (s2 == count - 2) { mats[sub] = Hollow(); tints[sub] = new Color(0.03f, 0.03f, 0.03f, 1f); }
                     else
                     {
                         int slot = s2 % slots;
                         mats[sub] = slotMats[slot];
+                        subSlot[sub] = slot;
+                        subBurnt[sub] = s2 >= slots;
                         Color c = slotColours[slot];
-                        // (blackened: soot over paint; the darker the paint the less it shows)
-                        tints[sub] = s2 >= slots ? new Color(c.r * 0.3f + 0.035f, c.g * 0.28f + 0.033f, c.b * 0.26f + 0.03f, c.a) : c;
+                        // (blackened: soot over paint, the darker the paint the less it shows; scorched about a hole: less so)
+                        tints[sub] = s2 >= 2 * slots ? new Color(c.r * 0.62f + 0.02f, c.g * 0.6f + 0.02f, c.b * 0.57f + 0.018f, c.a)
+                                   : s2 >= slots ? new Color(c.r * 0.3f + 0.035f, c.g * 0.28f + 0.033f, c.b * 0.26f + 0.03f, c.a) : c;
                     }
                     sub++;
                 }
@@ -1060,6 +1283,7 @@ namespace Fragmentation
                 {
                     drawn.GetPropertyBlock(block, s2);
                     block.SetColor(ColorId, tints[s2]);
+                    Glow(block, s2);
                     drawn.SetPropertyBlock(block, s2);
                 }
             }
@@ -1088,7 +1312,7 @@ namespace Fragmentation
                 for (int i = 0; i < V; i++)
                 {
                     u[i] = plan.uv[i]; t[i] = plan.t[i];
-                    Vector3 q = plan.p[i];
+                    Vector3 q = rest[i];
                     u[V + i] = new Vector2((q.x + q.z) * 0.9f, Mathf.Repeat(q.y * 0.63f, 0.7f));
                     t[V + i] = new Vector4(1f, 0f, 0f, -1f);
                 }
@@ -1252,7 +1476,7 @@ namespace Fragmentation
                 {
                     Vector3 corner = q == 0 ? a : q == 1 ? b : c;
                     v.Add(corner - nn[start + q] * th); nn.Add(-nn[start + q]);
-                    Vector3 pp = plan.p[i + q];
+                    Vector3 pp = rest[i + q];
                     u.Add(new Vector2((pp.x + pp.z) * 0.9f, Mathf.Repeat(pp.y * 0.63f, 0.7f))); tg.Add(new Vector4(1f, 0f, 0f, -1f));
                 }
                 List<int> outer = subs[plan.slot[k]];
@@ -1354,22 +1578,122 @@ namespace Fragmentation
             if (drawnObject != null) drawnObject.SetActive(false);
         }
 
-#if DEV
-        /// <summary>(development build) The part as it was before anything happened to its skin: its own renderers and colliders back, this gone (for trying the save's damage done again).</summary>
+        /// <summary>
+        /// The part as it was before anything happened to its skin: its own renderers and colliders back (kept from touching the
+        /// rest of its craft, as the game keeps them), its mass as built, this gone. (Since 0.9.0 in every build, for an engineer's
+        /// mending: see Mending. Before, the development build's, for trying the save's damage done again.)
+        /// </summary>
         public void Mend()
         {
+            if (mended) return;
+            mended = true;
             foreach (Renderer r in hiddenRenderers) if (r != null) r.enabled = true;
-            foreach (Collider c in hidden) if (c != null) c.enabled = true;
+            var back = new List<Collider>();
+            foreach (Collider c in hidden) if (c != null) { c.enabled = true; back.Add(c); }
+            hidden.Clear();
+            if (back.Count > 0 && part != null && part.vessel != null)
+                try { CollisionManager.IgnoreCollidersOnVessel(part.vessel, back.ToArray()); } catch (Exception) { }
+            if (prefabMass >= 0f && part != null) { part.prefabMass = prefabMass; try { part.UpdateMass(); } catch (Exception) { } }
+            if (drawn != null) drawn.enabled = false;
+            if (boxObject != null) boxObject.SetActive(false);
             Destroy(this);
         }
-#endif
+
+        /// <summary>
+        /// (Since 0.9.0) So much (a share, 0 to 1) of what has happened to this skin undone: an engineer's mending with fewer repair
+        /// kits than the whole of it takes (see Mending). Each crush and dent pushed back out by that share, each flap bent back down by
+        /// it, the ground's plane let down by it; of the panels torn off, that share put back on, clean: first those the crushes as
+        /// they now are would not tear off again, then those with the most skin round them (a hole is closed from its edges in); and
+        /// of the blackened panels, about that share cleaned. All of it undone: Mend.
+        /// </summary>
+        public void MendShare(float share)
+        {
+            if (plan == null || gone == null || mended) return;
+            if (share >= 0.999f) { Mend(); return; }
+            share = Mathf.Clamp01(share);
+            float keep = 1f - share;
+            for (int k = crushes.Count - 1; k >= 0; k--)
+            {
+                Crush c = crushes[k];
+                c.depth *= keep;
+                if (c.zone > 0.05f) c.zone = Mathf.Clamp(c.depth * 1.6f + 0.15f, 0.2f, Mathf.Max(0.2f, Extent(c.way)));
+                if (c.depth < 0.005f) crushes.RemoveAt(k); else crushes[k] = c;
+            }
+            for (int k = dents.Count - 1; k >= 0; k--)
+            {
+                Dent d = dents[k];
+                d.depth *= keep;
+                if (d.depth < 0.005f) dents.RemoveAt(k); else dents[k] = d;
+            }
+            var flaps = new List<int>(peels.Keys);
+            foreach (int ci in flaps)
+            {
+                Peel q = peels[ci];
+                q.angle *= keep;
+                if (Mathf.Abs(q.angle) < 3f) peels.Remove(ci); else peels[ci] = q;
+            }
+            bite *= keep;
+            // (and that share of the bullet holes patched, the oldest first: Hull.Holes.cs)
+            MendHoles(share);
+            // (as much of the skin torn off put back as the share mended, or a panel more: never less, so that what is left to mend
+            // is never more than the kits still owed for it; see Mending)
+            float owed = share * (plan.area - leftArea);
+            if (owed > 0f)
+            {
+                // (each torn panel's claim to go back first: a hundred if the crushes as they now are would leave it on, and one for
+                // each panel on beside it; a panel put back adds one to each of its neighbours')
+                var claim = new int[gone.Length];
+                for (int ci = 0; ci < gone.Length; ci++)
+                {
+                    if (!gone[ci]) continue;
+                    int c = WouldTear(ci) ? 0 : 100;
+                    foreach (int o in plan.cells[ci].near) if (!gone[o]) c++;
+                    claim[ci] = c;
+                }
+                while (owed > 0f)
+                {
+                    int best = -1;
+                    for (int ci = 0; ci < gone.Length; ci++) if (gone[ci] && (best < 0 || claim[ci] > claim[best])) best = ci;
+                    if (best < 0) break;
+                    gone[best] = false;
+                    burnt[best] = false;
+                    leftArea += plan.cells[best].area;
+                    owed -= plan.cells[best].area;
+                    foreach (int o in plan.cells[best].near) claim[o]++;
+                }
+            }
+            bool anyGone = false;
+            for (int ci = 0; ci < gone.Length; ci++)
+            {
+                if (gone[ci]) { anyGone = true; continue; }
+                if (burnt[ci] && Random.value < share) burnt[ci] = false;
+            }
+            if (!anyGone || leftArea > plan.area) leftArea = anyGone ? Mathf.Min(leftArea, plan.area) : plan.area;
+            for (int ci = 0; ci < reshape.Length; ci++) reshape[ci] = true;
+            measured = false; shapeStale = true; topology = true; dirty = true; shapeDue = 0f;
+            if (!Hurt) Mend();
+        }
+
+        /// <summary>Whether the crushes and the ground's planes as they are would tear this panel off, were it on (see CrushAt, Grind).</summary>
+        bool WouldTear(int ci)
+        {
+            foreach (Crush c in crushes)
+            {
+                if (c.zone <= 0.05f) { if (0.5f * (Lowest(ci, c.at, c.way) + Highest(ci, c.at, c.way)) < c.depth) return true; }
+                else if (Highest(ci, c.at, c.way) < c.depth * 0.55f) return true;
+            }
+            return false;
+        }
 
         void OnDestroy()
         {
+            Mending.Withdraw(part);
             if (GuardSq > 0f && part != null && part.collisionEnhancer != null && part.collisionEnhancer.instanceMinDistSqr == GuardSq) part.collisionEnhancer.instanceMinDistSqr = 0f;
             if (drawnObject != null) Destroy(drawnObject);
             if (boxObject != null) Destroy(boxObject);
             if (mesh != null) Destroy(mesh);
+            // (and the hull round what was left, its own mesh: since 0.9.0 a skin can go with its part still there, mended)
+            if (shapeMesh != null) Destroy(shapeMesh);
         }
     }
 }

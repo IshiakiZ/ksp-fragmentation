@@ -32,10 +32,10 @@ namespace Fragmentation
     /// </summary>
     public static class Frag
     {
-        public const string Version = "0.8.0";
+        public const string Version = "0.9.0";
 
         public static Mod Page;
-        public static Toggle On, Fires, Heard, Spills, FarWrecks, Cabins;
+        public static Toggle On, Fires, Heard, Spills, FarWrecks, Cabins, Struck, Holes, Stops, Mends;
         public static Slider Slide, Tough, Most, Lasts;
         // (the fine details, on the page in Keystone's Advanced view; each as installed does what the mod did before them)
         public static Slider BitCount, EarthCount, SparkCount, Loudness;
@@ -76,6 +76,10 @@ namespace Fragmentation
             Spills = Page.Toggle("stains", "Fuel on the ground", true, "(0.3.0) Fuel run out of a split tank lies on the ground under it as a dark stain, spreading as more comes (on paving wider, on soil soaking in), and burns there as a pool if it is alight.");
             FarWrecks = Page.Toggle("farwrecks", "Wrecks moving further off", true, "(0.4.0) The game stops a craft on the ground dead, on rails, once it is 350 m from the craft you fly: a wreck still sliding there, or its pieces still tumbling, froze. While a crash is going on its wrecks are kept moving as far off as a craft in the air is (2.25 km), and given back to the game's ranges when they are left as they lie (and while you fly faster than 250 m/s).");
             Cabins = Page.Toggle("cabins", "Cabins break up too", true, "(0.5.0) A cockpit or pod is as strong as a capsule of its weight (the game gives an aeroplane's cockpit three times a capsule's crash tolerance, so that a hard landing does not lose its crew). Crushed in, torn open or burst by its own propellant, it goes to pieces and its crew with it, as the game kills a crew. Off: as before, a cabin holds and its crew live for as long as any of it is left.");
+            Struck = Page.Toggle("struck", "Parts destroyed by weapons and heat", true, "(0.9.0) A part a weapon destroys (BD Armory's shells and missiles), or heat, pressure or too many g, breaks into pieces as a crashed part does: its skin torn into its panels and flung as violently as it went (a weapon's hardest, heat's gently), its frames left. Off: the explosions mod's few torn patches, as before. Needs the Volumetric Explosions in this mod's download.");
+            Holes = Page.Toggle("holes", "Bullet holes", true, "(0.9.0) A round that strikes a part (BD Armory's) holes it: a clean hole going in with the paint knocked off round it, and going out a rougher one, its petals bent the way the round went. Holes are drawn only near, where they can be seen.");
+            Stops = Page.Toggle("holetanks", "Rounds through tanks", true, "(0.9.0) What a tank holds slows a round or stops it (BD Armory reckons only the skin): fuel stops a rifle round within a metre, and a cannon shell comes out of a small tank much slowed. The shock in the fuel tears the far side of the tank open, and a tear long enough bursts a tank under pressure. Off: rounds go through tanks as BD Armory has them, and only their holes are drawn.");
+            Mends = Page.Toggle("mends", "Mending on EVA", true, "An engineer outside with EVA repair kits can mend a torn part, from its menu, which says what it takes: more kits (and, where the game counts experience, more stars) the worse it is, a share of it mended with fewer kits than it takes, and past 60% of its skin gone it is beyond mending. Off: torn parts stay torn.");
             Heard = Page.Toggle("sounds", "Sounds", true, "The crash heard: a wreck grinding along paving or ploughing through earth, the crunch of each blow, metal tearing as it comes away. Made by the mod as it goes, from where it happens.");
             Fine(true);
             Loudness = Page.Slider("loud", "How loud", 1f, 0f, 2f, "x", 2, "How loud the crash's sounds are, against the game's own volume for craft: past 1 the quiet ones gain most (none is louder than the game lets a sound be).");

@@ -75,7 +75,7 @@ namespace Fragmentation
             int all = 0;
             foreach (MeshFilter f in filters)
             {
-                if (f == null || !f.gameObject.activeInHierarchy || f.sharedMesh == null || !f.sharedMesh.isReadable) continue;
+                if (f == null || !f.gameObject.activeInHierarchy || f.sharedMesh == null || !f.sharedMesh.isReadable || HullPlan.Foreign(f.transform, part.transform)) continue;
                 for (int sub = 0; sub < f.sharedMesh.subMeshCount; sub++) all += (int)f.sharedMesh.GetIndexCount(sub) / 3;
             }
             int every = Mathf.Max(1, Mathf.CeilToInt(all / (float)Mathf.Max(1, most)));

@@ -93,7 +93,7 @@ namespace Fragmentation
         float sizesAt;
         static readonly Dictionary<Collider, Hits> owners = new Dictionary<Collider, Hits>();
         static readonly Dictionary<Collider, bool> paving = new Dictionary<Collider, bool>();
-        bool hooked, complained, noMovers, noTrails, noBurst;
+        bool hooked, complained, noMovers, noTrails, noBurst, breaking, holing;
         float slowFrames = 0.02f;                      // how long the frames have lately been taking, seconds (see Spawn)
         public static string Report = "", Why = "";
         public static bool TestOff;                    // (development build: the mod stood aside, to compare with the game's own crashes, without touching the player's settings)
@@ -207,6 +207,10 @@ namespace Fragmentation
             {
                 try { Feed.Hook(Asked); hooked = true; }
                 catch (Exception ex) { Why = "Leaks, smoke and dust need a newer Volumetric Explosions than the one installed (" + ex.GetType().Name + "): get the one in this mod's download."; }
+                // ((0.9.0) and a part destroyed by a weapon or heat, as that mod asks: an older one does not, and this throws)
+                // ((0.9.0) and each of BD Armory's rounds that strikes a part, as that mod tells it (its Level 10): an older one does not)
+                if (hooked) { try { Feed.HookHoled(Holes.Shot); holing = true; } catch (Exception) { Frag.Log("bullet holes need a newer Volumetric Explosions: the one installed does not tell of rounds striking parts"); } }
+                if (hooked) { try { Feed.HookBreaking(Struck); breaking = true; } catch (Exception) { Frag.Log("parts destroyed by weapons and heat are left to the explosions mod: the one installed does not ask (it is older than this mod's download)"); } }
             }
             if (Why.Length > 0) Frag.Log(Why);
             if (hooked) StartCoroutine(WarmUp());
@@ -244,6 +248,43 @@ namespace Fragmentation
             yield return null;
             if (shown != null) Destroy(shown);
             if (drawnAhead != null) Destroy(drawnAhead);
+            // ((0.9.0) and this mod's own code made ready, two milliseconds of it a frame: the first part a weapon destroyed in a game
+            // took 20 ms to break and came away in one piece, its time gone before its second (sessions 440 and 441's kil1), its
+            // code compiled as it went, as a crash's first was before the craft was armed once ahead)
+            long readied = System.Diagnostics.Stopwatch.GetTimestamp();
+            int methods = 0;
+            foreach (Type t in new[] { typeof(Crashes), typeof(Hull), typeof(HullPlan), typeof(Piece), typeof(Bits), typeof(Frames), typeof(Hits), typeof(Mending) })
+            {
+                System.Reflection.MethodInfo[] all;
+                try { all = t.GetMethods(System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.DeclaredOnly); }
+                catch (Exception) { continue; }
+                long slice = System.Diagnostics.Stopwatch.GetTimestamp();
+                foreach (System.Reflection.MethodInfo m in all)
+                {
+                    if (m.IsAbstract || m.ContainsGenericParameters || m.IsGenericMethodDefinition) continue;
+                    try { m.MethodHandle.GetFunctionPointer(); methods++; } catch (Exception) { }
+                    if ((System.Diagnostics.Stopwatch.GetTimestamp() - slice) * 1000 > 2 * System.Diagnostics.Stopwatch.Frequency) { yield return null; slice = System.Diagnostics.Stopwatch.GetTimestamp(); }
+                }
+                yield return null;
+            }
+            // ((0.9.0) and the physics engine's cooking of a convex collider, which a big piece stands on, its first time: on an object
+            // too small and far to be met, and let go)
+            try
+            {
+                var cook = new GameObject("Fragmentation cooked ahead") { layer = 2 };
+                Transform eye = FlightCamera.fetch != null && FlightCamera.fetch.mainCamera != null ? FlightCamera.fetch.mainCamera.transform : null;
+                cook.transform.position = (eye != null ? eye.position : Vector3.zero) + Vector3.up * 5000f;
+                var tet = new Mesh { name = "Fragmentation cooked ahead" };
+                tet.vertices = new[] { Vector3.zero, Vector3.right * 0.01f, Vector3.up * 0.01f, Vector3.forward * 0.01f, new Vector3(0.004f, 0.004f, 0.004f) };
+                tet.triangles = new[] { 0, 1, 2, 0, 2, 3, 0, 3, 1, 1, 3, 2 };
+                var mc = cook.AddComponent<MeshCollider>();
+                mc.convex = true;
+                mc.sharedMesh = tet;
+                Destroy(cook);
+                Destroy(tet);
+            }
+            catch (Exception) { }
+            Frag.Log(methods + " of its own methods made ready ahead, " + ((System.Diagnostics.Stopwatch.GetTimestamp() - readied) * 1000.0 / System.Diagnostics.Stopwatch.Frequency).ToString("F0") + " ms over a few frames");
         }
 
         static Mesh drawnAhead;
@@ -289,6 +330,8 @@ namespace Fragmentation
             GameEvents.OnCollisionEnhancerHit.Remove(Punched);
             GameEvents.onVesselGoOnRails.Remove(OnRails);
             if (hooked) { try { Feed.Unhook(Asked); } catch (Exception) { } }
+            if (breaking) { try { Feed.UnhookBreaking(Struck); } catch (Exception) { } }
+            if (holing) { try { Feed.UnhookHoled(Holes.Shot); } catch (Exception) { } }
             DisarmAll(true);
             Written();
             Piece.Clear();
@@ -652,9 +695,16 @@ namespace Fragmentation
                 if (h.part != null && !h.hullMissed) { h.hullMissed = true; Note(Name(h) + "'s skin is " + (h.plan == null ? "not to be read" : h.plan.failed ? "not to be cut (" + h.plan.problem + ")" : "not cut yet") + ": it breaks up whole"); }
                 return null;
             }
-            try { h.hull = Hull.Of(h.part); }
+            try { h.hull = Hull.Of(h.part, true, h.plan); }
             catch (Exception ex) { Note("could not take " + Name(h) + "'s skin: " + ex.Message); h.plan = null; }
-            if (h.hull == null && !h.hullMissed) { h.hullMissed = true; Note(Name(h) + "'s skin has changed since it was cut: it breaks up whole"); }
+            if (h.hull == null && !h.hullMissed)
+            {
+                h.hullMissed = true;
+                string now = "";
+                try { now = HullPlan.Names(HullPlan.Drawn(h.part)); } catch (Exception) { }
+                Note(Name(h) + "'s skin has changed since it was cut: it breaks up whole (cut: " + (h.plan != null ? h.plan.names : "") + "; now: " + now + ")"
+                     + (h.plan != null ? " [key cut " + h.plan.key + "; now " + HullPlan.KeyNow(h.part) + "]" : ""));
+            }
             return h.hull;
         }
 
@@ -773,6 +823,9 @@ namespace Fragmentation
             catch (Exception ex) { if (!complained) Debug.LogError("[Fragmentation] " + ex); complained = true; }
             // (pieces made ahead while a craft that may crash is watched: see Piece.MakeAhead)
             if (wrecks.Count > 0 && Frag.On != null && Frag.On) { try { Piece.MakeAhead(96, 3); } catch (Exception) { } try { Prepare(); } catch (Exception) { } }
+            if (Frag.On != null && Frag.On) { try { WarmLoaded(); } catch (Exception) { } }
+            if (warmPool && wrecks.Count == 0) { try { Piece.MakeAhead(24, 1); } catch (Exception) { } }
+            if (toPlan.Count > 0) { try { PlanAhead(); } catch (Exception) { } }
             Written();
             FixedTicks += System.Diagnostics.Stopwatch.GetTimestamp() - began;
             if (Time.unscaledTime < reportAt) return;
@@ -1870,27 +1923,77 @@ namespace Fragmentation
         /// down to a twelfth of its stiffness, so that a booster droops and a tank folds at a tear before either comes away. (THE FINALS
         /// has a state between whole and loose for the same reason: see the Research page.) Parts held rigidly by the game are left as they are.
         /// </summary>
-        static void Weaken(Hits h)
+        internal static void Weaken(Hits h)
         {
             Part p = h.part;
             PartJoint joint = p.attachJoint;
             if (joint == null || joint.joints == null) return;
-            float hurt = Mathf.Clamp01((h.damage - 0.3f) / 0.45f);
-            if (h.hull != null && p.parent != null) hurt = Mathf.Max(hurt, 1f - h.hull.HeldAt(JoinedAt(p, p.parent), Mathf.Max(0.3f, 0.8f * h.hull.plan.edge)));
-            float keep = 1f - 0.92f * Mathf.Clamp01(hurt);
+            float keep = Keep(h);
             if (keep > h.stiffness - 0.05f) return;
             h.stiffness = keep;
+            Drive(h, joint, keep, false);
+        }
+
+        /// <summary>What is left of the stiffness of what holds a part to its parent, as hurt as it is and as torn as its skin is there.</summary>
+        static float Keep(Hits h)
+        {
+            Part p = h.part;
+            float hurt = Mathf.Clamp01((h.damage - 0.3f) / 0.45f);
+            if (h.hull != null && h.hull.plan != null && p.parent != null)
+                hurt = Mathf.Max(hurt, 1f - h.hull.HeldAt(JoinedAt(p, p.parent), Mathf.Max(0.3f, 0.8f * h.hull.plan.edge)));
+            return 1f - 0.92f * Mathf.Clamp01(hurt);
+        }
+
+        /// <summary>The joints that hold a part to its parent set to so much of their stiffness; all of it (since 0.9.0, mended): each
+        /// as it was before it was first softened (see Hits.drives), those the game has made afresh since left as the game made them.
+        /// Made stiffer (mended in part), only those this has softened.</summary>
+        static void Drive(Hits h, PartJoint joint, float keep, bool stiffer)
+        {
             float spring = joint.stiffness * keep;
             foreach (ConfigurableJoint j in joint.joints)
             {
                 if (j == null) continue;
                 JointDrive x = j.angularXDrive, yz = j.angularYZDrive;
+                if (keep >= 0.999f)
+                {
+                    if (h.drives.TryGetValue(j, out JointDrive[] was)) { j.angularXDrive = was[0]; j.angularYZDrive = was[1]; }
+                    continue;
+                }
                 if (float.IsInfinity(x.positionSpring) || x.positionSpring <= 0f) continue;
+                if (stiffer && !h.drives.ContainsKey(j)) continue;
+                if (!h.drives.ContainsKey(j))
+                {
+                    if (h.drives.Count >= 8) { var dead = new List<ConfigurableJoint>(); foreach (ConfigurableJoint k in h.drives.Keys) if (k == null) dead.Add(k); foreach (ConfigurableJoint k in dead) h.drives.Remove(k); }
+                    h.drives[j] = new[] { x, yz };
+                }
                 // (a little damping as well, so that it does not wobble about on a soft spring)
                 x.positionSpring = spring; x.positionDamper = spring * 0.04f;
                 yz.positionSpring = spring; yz.positionDamper = spring * 0.04f;
                 j.angularXDrive = x; j.angularYZDrive = yz;
             }
+        }
+
+        /// <summary>
+        /// (Since 0.9.0) What holds a mended part to its parent given back as much as mending gave back (see Mending): as stiff as it is
+        /// now hurt, and wholly, as it was first, once nothing is left of its hurt.
+        /// </summary>
+        internal static void Stiffen(Hits h)
+        {
+            if (h == null || h.part == null || h.stiffness >= 0.999f) return;
+            float keep = Keep(h);
+            if (keep < 0.999f && keep <= h.stiffness + 0.01f) return;
+            if (keep >= 0.999f) keep = 1f;
+            h.stiffness = keep;
+            PartJoint joint = h.part.attachJoint;
+            if (joint != null && joint.joints != null) Drive(h, joint, keep, true);
+        }
+
+        /// <summary>(Since 0.9.0) A mended part's leaks stopped, and it may split again (see Mending).</summary>
+        internal static void Seal(Hits h)
+        {
+            if (h == null) return;
+            h.leaking = false;
+            if (Instance != null) Instance.leaks.RemoveAll(l => l.h == h);
         }
 
         // ---- what is in a tank decides how it goes up (see GoUp, BreakNow and StartLeak)
@@ -2469,6 +2572,180 @@ namespace Fragmentation
                 p.Die();
                 Prof.Add(Prof.Dies, td);
             }
+        }
+
+        /// <summary>
+        /// (0.9.0) A part the game is about to destroy by anything but a crash, as the explosions mod asks (its Sources.Breaking): a
+        /// weapon's (BD Armory's shells and missiles: cause 0), heat (3), pressure (4) or too many g (5). Broken into pieces as a part
+        /// that breaks in a crash is: its skin torn into its panels where it has been cut into them (its old way where not), flung as
+        /// violently as it went (a weapon's blast hardest, heat gently), its frames left; then hidden, so that the explosions mod makes
+        /// none of its own wreckage of it. Its blast and its fire are that mod's, and the game destroys it as it was doing. The struck
+        /// craft's other parts are cut into panels in the next frames (PlanAhead), so that the next part of it to go breaks by them.
+        /// </summary>
+        bool Struck(Part p, int cause)
+        {
+            if (Frag.On == null || !Frag.On || TestStruck == 0f || (TestStruck < 0f && (Frag.Struck == null || !Frag.Struck))) return false;
+            if (p == null || p.vessel == null || p.State == PartStates.DEAD || p.vessel.isEVA || p.FindModuleImplementing<KerbalEVA>() != null) return false;
+            Hits h = p.GetComponent<Hits>();
+            if (h != null && (h.gone || h.doomed)) return false;
+            // (one hidden already is not drawn: nothing to break)
+            bool drawn = false;
+            foreach (MeshRenderer r in p.FindModelComponents<MeshRenderer>()) if (r != null && r.enabled) { drawn = true; break; }
+            if (!drawn) return false;
+            long t = Prof.Now;
+            // (the time it takes, this part's and all the parts' broken in this frame: a missile into a craft's middle can destroy
+            // thirty parts in one frame, and broken all the same way they added 100 ms to it, session 439's bda1. Past StruckFrameMs
+            // in a frame, the rest come apart in two pieces at most and their bits, with no frames thrown; past twice it, bits alone)
+            long began = System.Diagnostics.Stopwatch.GetTimestamp();
+            if (struckFrame != Time.frameCount) { struckFrame = Time.frameCount; struckTicks = 0; }
+            bool tight = struckTicks * 1000.0 / System.Diagnostics.Stopwatch.Frequency > StruckFrameMs;
+            // (far past it, shredded: bits alone, no pieces. Session 440's 2 kg and 20 kg warheads destroyed 13 and 35 parts in one
+            // frame, at 1.4 to 8 ms each for pieces and 4 to 18 for the old way's: frames of 137 and 173 ms against 36 and 95)
+            bool shred = struckTicks * 1000.0 / System.Diagnostics.Stopwatch.Frequency > 2f * StruckFrameMs;
+            if (h == null) h = p.gameObject.AddComponent<Hits>();
+            h.Arm(p);
+            h.gone = true;
+            h.why = cause == 3 ? "heat" : cause == 4 ? "pressure" : cause == 5 ? "too many g" : "a weapon";
+            if (!h.planAsked) { h.planAsked = true; try { h.plan = HullPlan.For(p); } catch (Exception) { h.plan = null; } }
+            Warm(p.vessel);
+            Broken++;
+            wrecks.TryGetValue(p.vessel, out Wreck w);
+            double fuel = Propellant(p);
+            bool burns = fuel > 20.0, solid = burns && Propellant(p, true) > fuel * 0.5;
+            // (a weapon's blast throws its pieces hardest; heat lets a part go, its pieces falling more than flung)
+            float violence = cause == 0 ? 3f : cause == 3 ? 0.4f : 1.5f;
+            // (and breaks it as a blow at so many metres a second would, BreakQ: a warhead's blast and fragments shred a thin skin into
+            // many small pieces, as a blow at 110 m/s (0.86 of the way to the finest); too much pressure or too many g fold it into a
+            // few big ones (45 m/s, 0.48); heat lets go where it is weakest, a big piece and a few small (20 m/s, 0.12). Unhit, as
+            // such a part is, it counted as struck at nothing, and came away in one piece: session 439's kil1)
+            h.hardest = Mathf.Max(h.hardest, cause == 0 ? StruckWeapon : cause == 3 ? StruckHeat : StruckForce);
+            bool hot = burns || cause == 3;
+            int made = 0;
+            Hull hull = shred ? null : HullFor(h);
+            try
+            {
+                if (shred) made = -Shred(p, h, violence, hot, burns);
+                else if (hull != null)
+                {
+                    hull.TearAll(Torn.Broken);
+                    spawnHeat = hot ? 0.8f : 0f; spawnBurning = burns ? (solid ? 0.85f : Breathes(p) ? 0.4f : 0f) : 0f; spawnFrom = p.transform.position; spawnViolence = violence;
+                    spawnMost = tight ? 2 : -1;
+                    try { made = Spawn(w, h, hull, true); }
+                    finally { spawnHeat = 0f; spawnBurning = 0f; spawnViolence = 0f; spawnMost = 0; }
+                    Rigidbody prb = BodyOf(p);
+                    HullPlan plan = hull.plan;
+                    Vector3 where = p.transform.position, going = prb != null ? prb.velocity : Vector3.zero;
+                    Quaternion turn = p.transform.rotation;
+                    float kick = 3f + 3f * violence + (hot ? 6f : 0f), soot = hot ? 0.5f : 0f;
+                    int rings = Random.Range(0, 2), bars = Random.Range(1, 3);
+                    if (!tight) Later(() => { long t2 = Prof.Now; Frames.Throw(plan, where, turn, going, kick, rings, bars, soot, null); Prof.Add(Prof.Frames, t2); });
+                }
+                else if (tight) made = -Shred(p, h, violence, hot, burns);
+                else made = Fragments(w, h, violence, burns, solid);
+            }
+            catch (Exception ex) { Note("could not break " + Name(h) + " up: " + ex.Message); }
+            Hide(p);
+            long spent = System.Diagnostics.Stopwatch.GetTimestamp() - began;
+            struckTicks += spent;
+            Note(Name(h) + (made < 0 ? " shredded into " + (-made) + " bits" : " broke up into " + made + " pieces") + ", destroyed by " + h.why
+                + (hull != null || made < 0 ? "" : " (its old way: its skin not cut yet)")
+                + " (" + (spent * 1000.0 / System.Diagnostics.Stopwatch.Frequency).ToString("F1") + " ms" + (tight ? ", quickly: " + (struckTicks * 1000.0 / System.Diagnostics.Stopwatch.Frequency).ToString("F0") + " ms in this frame" : "") + ")");
+            Prof.Add(Prof.Dies, t);
+            return true;
+        }
+
+        /// <summary>(For tests: the harness's FRAGTUNE) -1 the setting (Frag.Struck), 0 off, 1 on.</summary>
+        public static float TestStruck = -1f;
+        /// <summary>(0.9.0) 1: a part's skin cut into panels within the bays its joins make (HullPlan.Bays: a tank's rings and gores
+        /// and the petals of its ends, a fin's ribs and spars), and its pieces grown within a bay before across a join; 0: panels
+        /// anywhere, as before. 1 since session 446: a tank torn by a weapon came apart in curved panels with straight edges along
+        /// its joins and its domes whole, where without them in jagged leaves and ribbons; its biggest piece came to 2.0 and 2.1
+        /// m2 of the 2.2 asked, against 0.5 and 1.5, its pieces to 52 % of its skin against 28 to 46 %.</summary>
+        public static float Seams = 1f;
+        /// <summary>(See Struck) the blow, in m/s, that a weapon's, heat's and too much pressure's or g's breaking counts as.</summary>
+        public static float StruckWeapon = 110f, StruckHeat = 20f, StruckForce = 45f;
+        /// <summary>(See Struck) the time in a frame past which the parts destroyed in it come apart quickly, ms (twice it, shredded).
+        /// 12 in session 441: the frames with 13 and 35 parts destroyed 73 and 125 ms against 32 and 87, its own 26 to 28 ms of
+        /// that and the rest the new pieces' first physics step. 6 since session 442; in 445, over the second the 2 kg warhead
+        /// went off in, frames of 11.3 ms on average against 8.6 with none broken (worst 41 against 27), and the 20 kg one's
+        /// 13.5 against 15.1 (its worst 123 against 76: its 18 parts destroyed in one frame, not two), its own 13 to 15 ms of it.</summary>
+        public static float StruckFrameMs = 6f;
+        int struckFrame = -1;
+        long struckTicks;
+
+        // ---- (0.9.0) the parts of a craft struck by a weapon or heat, cut into panels a frame at a time (see Struck)
+        readonly Queue<Part> toPlan = new Queue<Part>();
+        readonly HashSet<uint> planned = new HashSet<uint>();
+
+        void Warm(Vessel v)
+        {
+            if (v == null || !planned.Add(v.persistentId)) return;
+            if (planned.Count > 500) planned.Clear();
+            foreach (Part q in v.parts) if (q != null) toPlan.Enqueue(q);
+        }
+
+        void PlanAhead()
+        {
+            if (Time.unscaledDeltaTime > 1f / 40f) return;
+            // (as many as half a millisecond allows: a kind already cut is found at once, and the first of a kind read, which is the
+            // work, ends the frame's turn)
+            long until = System.Diagnostics.Stopwatch.GetTimestamp() + System.Diagnostics.Stopwatch.Frequency / 2000;
+            while (toPlan.Count > 0 && System.Diagnostics.Stopwatch.GetTimestamp() < until)
+            {
+                Part q = toPlan.Dequeue();
+                if (q == null || q.State == PartStates.DEAD) continue;
+                Hits h = q.GetComponent<Hits>();
+                if (h != null && h.planAsked) continue;
+                long t = Prof.Now;
+                // (kept by the kind of part: each kind is read once, on this thread, and cut on another)
+                int before = HullPlan.Begun;
+                HullPlan.For(q);
+                Prof.Add(Prof.Prepared, t);
+                if (HullPlan.Begun != before) return;
+            }
+        }
+
+        /// <summary>
+        /// (0.9.0, Struck) Every craft near enough to be flown has its parts cut into panels ahead, a kind of part at a time, and some
+        /// pieces made ready: a weapon or heat may destroy any part of any of them at any time, and one not cut by then broke up the old
+        /// way, slower and whole (session 440: all of BD Armory's kills but the first flight's craft's). Looked at once a second.
+        /// </summary>
+        void WarmLoaded()
+        {
+            if (Time.unscaledTime < warmAt) return;
+            warmAt = Time.unscaledTime + 1f;
+            if (TestStruck == 0f || (TestStruck < 0f && (Frag.Struck == null || !Frag.Struck))) return;
+            if (!FlightGlobals.ready || FlightGlobals.VesselsLoaded == null) return;
+            foreach (Vessel v in FlightGlobals.VesselsLoaded) if (v != null && !v.isEVA && !v.packed) Warm(v);
+            warmPool = FlightGlobals.VesselsLoaded.Count > 0;
+        }
+
+        float warmAt;
+        bool warmPool;
+
+        /// <summary>
+        /// (0.9.0, Struck) A part a weapon or heat destroyed, shredded: thrown out as bits alone (shreds of its skin, paint and bolts), no
+        /// pieces. For the parts destroyed past Struck's time in a frame, the time a piece takes (a mesh of its own and a body) being
+        /// the dear part of breaking. Returns how many bits.
+        /// </summary>
+        int Shred(Part p, Hits h, float violence, bool hot, bool burns)
+        {
+            Rigidbody prb = BodyOf(p);
+            Vector3 at = p.transform.position, v = prb != null ? prb.velocity : Vector3.zero;
+            Vector3 up = p.vessel != null ? (Vector3)FlightGlobals.getUpAxis(p.vessel.mainBody, at) : Vector3.up;
+            // (as many as its size gives, from a square metre of skin a handful; a weapon's thrown hardest)
+            Bounds b = new Bounds(at, Vector3.zero);
+            bool any = false;
+            foreach (MeshRenderer r in p.FindModelComponents<MeshRenderer>()) if (r != null && r.enabled) { if (any) b.Encapsulate(r.bounds); else { b = r.bounds; any = true; } }
+            float size = any ? b.size.magnitude : 1f;
+            float scale = Mathf.Clamp(size * 0.06f, 0.05f, 0.25f);
+            int n = Mathf.Clamp(Mathf.RoundToInt(size * size * 3f), 4, 40);
+            float spread = 3f + 4f * violence, burning = burns ? 0.35f : 0f, smoke = hot ? 0.4f : 0.07f;
+            Vector3 c = any ? b.center : at;
+            Bits.Emit(c, v + up * 2f, spread, n, scale * 0.15f, scale, Bits.Kind.Metal, burning, smoke, 3f);
+            Bits.Emit(c, v + up * 2f, spread, Mathf.Max(1, n / 2), scale * 0.15f, scale, hot ? Bits.Kind.Burnt : Bits.Kind.Paint, burning, smoke, 3f);
+            Bits.Emit(c, v + up * 2f, spread, Mathf.Max(1, n / 4), 0.012f, 0.04f, Bits.Kind.Bolt, 0f, 0f, 0f);
+            return n + Mathf.Max(1, n / 2) + Mathf.Max(1, n / 4);
         }
 
         static void Hide(Part p)

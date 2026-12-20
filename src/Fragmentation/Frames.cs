@@ -69,7 +69,8 @@ namespace Fragmentation
                 if (ring) { RingsThrown++; RingKgSum += mass * 1000f; RingKgMost = Mathf.Max(RingKgMost, mass * 1000f); }
                 else { BarsThrown++; BarKgSum += mass * 1000f; BarKgMost = Mathf.Max(BarKgMost, mass * 1000f); }
 #endif
-                Piece p = Piece.Make(mesh, mats, tints, place, turn, v + out_ * kick * Random.Range(0.4f, 1f), Random.onUnitSphere * Random.Range(2f, 8f), mass, mesh.bounds.size.x * section * 2f, soot > 0.3f ? 0.3f : 0f, 0f, 0, false, from);
+                Piece p = Piece.Make(mesh, mats, tints, place, turn, v + out_ * kick * Random.Range(0.4f, 1f), Random.onUnitSphere * Random.Range(2f, 8f), mass, mesh.bounds.size.x * section * 2f, Piece.GlowOf(from, out Color frameGlow), 0f, 0, false, from);
+                p.glow = frameGlow;    // ((2026-12-18) as hot as its part was: see Piece.GlowOf)
                 p.smoke = soot > 0.3f ? Random.Range(0.2f, 0.4f) : 0.06f;
                 p.smokeUntil = Time.time + (soot > 0.3f ? Random.Range(6f, 12f) : 3f);
                 p.shade = soot > 0.3f ? 0.08f : 0.4f;

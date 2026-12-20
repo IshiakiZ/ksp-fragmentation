@@ -352,6 +352,9 @@ namespace Fragmentation
             return false;
         }
 
+        /// <summary>The widest a crater's rim is, as a radius in metres (half the 7 m the Research page gives as the most a game rocket digs).</summary>
+        public const float CraterMost = 3.5f;
+
         /// <summary>A hard blow on soil: a crater as big as the blow (its rim thrown up, earth thrown out round it), and clods of earth flying.</summary>
         public static void Crater(Vector3 at, Vector3 normal, float energy, Vector3 velocity, Hits h)
         {
@@ -359,15 +362,19 @@ namespace Fragmentation
             if (!Under(at, normal, out Vector3 ground, out Vector3 up)) return;
             Anchor(ground);
             if (root == null) return;
-            // (as big as the cube root of the energy; a gentle blow leaves a dent a metre across, a hard one a crater several metres across: see the Research page)
-            float R = Mathf.Clamp(0.15f * Mathf.Pow(energy, 1f / 3f), 0.5f, 7f);
+            // (as big as the cube root of the energy; a gentle blow leaves a dent a metre across, a hard one a crater several metres across: see the Research page.
+            // R is the rim's radius: half the width the Research page gives, 0.15 times the cube root of the kilojoules, 0.5 to 7 m. Until
+            // 2026-12-18 it was that whole width, so that a crater was twice as wide as the page has it, and the earth thrown out round it,
+            // to 1.9 radii, near four times: a rocket's crash on grass laid brown rings of torn earth 10 to 26 m across round each part
+            // that struck; the owner, 12-18: "Fragmentation shouldn't make the ground turn into that debris stuff")
+            float R = Mathf.Clamp(0.075f * Mathf.Pow(energy, 1f / 3f), 0.25f, CraterMost);
             // one near a crater made already makes that one bigger instead
             Transform rt = root.transform;
             Vector3 local = rt.InverseTransformPoint(ground);
             foreach (GameObject c in craters)
                 if (c != null && (c.transform.localPosition - local).magnitude < c.transform.localScale.x * 0.8f)
                 {
-                    float grown = Mathf.Min(7f, Mathf.Pow(Mathf.Pow(c.transform.localScale.x, 3f) + R * R * R, 1f / 3f));
+                    float grown = Mathf.Min(CraterMost, Mathf.Pow(Mathf.Pow(c.transform.localScale.x, 3f) + R * R * R, 1f / 3f));
                     c.transform.localScale = new Vector3(grown, grown, grown);
                     Clods(ground, up, velocity, R);
                     return;

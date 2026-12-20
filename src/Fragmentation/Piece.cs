@@ -47,6 +47,8 @@ namespace Fragmentation
         public float smoke, smokeUntil, shade, warm;
         public physicalObject po;
         public float born, life, heat, burns, area, mass, reach;
+        /// <summary>(2026-12-18) The colour it glows (alpha unused: see heat), the game's heat colour of its part as it broke.</summary>
+        public Color glow = new Color(1f, 0.32f, 0.05f, 0f);
         /// <summary>How many times as dense as water what it is made of is (0: taken from its mass over its area, as before 2026-11-03, see Step).</summary>
         public float density;
         /// <summary>Aluminium sheet, and steel: how many times as dense as water.</summary>
@@ -105,6 +107,24 @@ namespace Fragmentation
                 p.gameObject.SetActive(false);
                 pool.Push(p);
             }
+        }
+
+        /// <summary>(2026-12-18) How strongly (0 to 1) and in what colour a part glows with its own heat, as the game draws it
+        /// (PhysicsGlobals.GetBlackBodyRadiation of its skin's temperature, as Part does): its pieces start so. Cold below 798 K. Until
+        /// then every panel of a tank going up glowed orange at once (session 490: a 30 mm round's burst, 0.1 s after it), though a
+        /// 4.5 mm aluminium panel warms by some 30 K a second in a fireball and aluminium melts before it glows.</summary>
+        public static float GlowOf(Part p, out Color colour)
+        {
+            colour = new Color(1f, 0.32f, 0.05f, 0f);
+            if (p == null) return 0f;
+            try
+            {
+                Color c = PhysicsGlobals.GetBlackBodyRadiation((float)p.skinTemperature, p);
+                if (!(c.a > 0.01f)) return 0f;
+                colour = c;
+                return Mathf.Clamp01(c.a);
+            }
+            catch (System.Exception) { return 0f; }
         }
 
         /// <summary>A piece made from a mesh already laid out about its own middle, put at a place in the scene and set moving.</summary>
@@ -217,7 +237,9 @@ namespace Fragmentation
             if (hull != null) colliders.Remove(hull);
             if (mesh != null) { Destroy(mesh); mesh = null; filter.sharedMesh = null; }
             from = null;
-            if (rb != null) { rb.velocity = Vector3.zero; rb.angularVelocity = Vector3.zero; }
+            // (not a piece at rest: its body is kinematic, and Unity 6.7, which KSP Retooled runs on, refuses a kinematic
+            // body's speed being set, and says so in the log each time; it was still anyway. 2026-12-18)
+            if (rb != null && !rb.isKinematic) { rb.velocity = Vector3.zero; rb.angularVelocity = Vector3.zero; }
             gameObject.SetActive(false);
             if (pool.Count < 160) pool.Push(this);
             else Destroy(gameObject);
@@ -372,7 +394,7 @@ namespace Fragmentation
                     for (int k = 0; k < materials; k++)
                     {
                         drawn.GetPropertyBlock(block, k);
-                        block.SetColor(HeatId, new Color(1f, 0.32f, 0.05f, heat));
+                        block.SetColor(HeatId, new Color(glow.r, glow.g, glow.b, heat));
                         drawn.SetPropertyBlock(block, k);
                     }
                 }

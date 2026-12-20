@@ -47,6 +47,16 @@ namespace Fragmentation
         /// <summary>A hard blow with nothing going up: the explosions mod's dust and sparks of a crash at that speed (its Records.Burst without contents).</summary>
         public static void Thud(Part p, Vector3 at, float impact) => VolumetricExplosions.Records.Burst(p, (Vector3d)at, impact, false, false);
 
+        /// <summary>(0.9.0) This mod answers the explosions mod's question for a part the game is about to destroy by anything but a
+        /// crash (its Sources.Breaking, its way in's Level 9: an older copy has none, and this throws).</summary>
+        public static void HookBreaking(Func<Part, int, bool> breaks) { VolumetricExplosions.Sources.Breaking = breaks; }
+        public static void UnhookBreaking(Func<Part, int, bool> breaks) { if (VolumetricExplosions.Sources.Breaking == breaks) VolumetricExplosions.Sources.Breaking = null; }
+
+        /// <summary>(0.9.0) This mod told of each of BD Armory's rounds that strikes a part, by the explosions mod (its Sources.Holed,
+        /// its way in's Level 10: an older copy has none, and this throws), answering with the speed the round leaves the part at.</summary>
+        public static void HookHoled(Func<Part, Vector3, Vector3, Vector3, float, float, int, float> holed) { VolumetricExplosions.Sources.Holed = holed; }
+        public static void UnhookHoled(Func<Part, Vector3, Vector3, Vector3, float, float, int, float> holed) { if (VolumetricExplosions.Sources.Holed == holed) VolumetricExplosions.Sources.Holed = null; }
+
         /// <summary>The explosions mod's first patch of air of the scene begun and put away out of sight, so that the first explosion of a crash does not stop the game (its Trails.Warm).</summary>
         public static void Warm(Vector3 at) => VolumetricExplosions.Trails.Warm((Vector3d)at);
     }

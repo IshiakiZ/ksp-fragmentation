@@ -36,19 +36,34 @@ they go into its simulated air (see Good to know).
   it; crushed in, torn open or burst by their own fuel, they break up, and their crew with them, as the game kills a crew.
 * **The pieces are the parts' own:** torn panels, rings out of torn tanks, engines' bells, and shreds of skin in the paint
   they tore from, white off a white tank and black off its bands.
+* **Torn along their joins** (0.9.0): a tank's skin between its rings and down its seams, its domes whole; a fin's
+  between its ribs and spars. Curved panels with straight edges, as welded tanks come apart, not jagged leaves.
 * **What a burst throws keeps its speed** (0.8.0): the pieces of a tank going up carry on with all the speed the wreck
   had, the burst's kick on top, and a fast crash's wreckage lies spread over hundreds of metres, as a real one's does.
 * **In orbit too:** a craft that clips another tears at what it hits.
+* **What weapons and heat destroy breaks up too** (0.9.0, a setting): a part a BD Armory shell or missile destroys, or one
+  that overheats, bursts from pressure or takes too many g, goes into its own torn panels and frames as a crashed part
+  does, flung as hard as it went: a warhead's hardest, heat's gently. Needs the Volumetric Explosions in this download;
+  with an older one, such parts leave that mod's own few torn patches, as before.
 * **On the sea** (0.3.0): a part striking the water takes a blow from the water it throws up, broadside nearly as on soil,
   nose first far less; the pieces sink slowly.
 * **Heard** (0.3.0): grinding by the force of the slide on paving, steel or soil, each blow's crunch or clang, metal
   tearing.
+* **Mended on EVA** (0.9.0): a dented, holed or torn part can be repaired by a kerbal on EVA beside it (Repair in its
+  menu), as the game's broken wheels and panels are: by an engineer with EVA Repair Kits, more kits and a more
+  experienced engineer the worse it is (stars count in a career). With too few kits it is mended part of the way, the
+  rest left for more; a part torn too far is past mending.
 * **Kept** (0.3.0): the scars, craters and stains on the ground and the torn parts are in the save, there again after a
   quickload.
 * **What burns goes by the game's clock in time warp** (0.8.0): pools of fuel and burning pieces warped past for hours
   have burnt out, and do not burn on afterwards as if a few seconds had gone by.
 * **Wrecks seen out** (0.4.0, a setting): pieces you are watching go on sliding and tumbling further off than the game keeps
   them moving, and a crash's worst frames are shorter.
+* **Mended on EVA:** an engineer outside with the game's EVA repair kits mends a torn, crushed or dented part from its
+  menu, which says what it takes: from 1 kit for a small dent to 4 for a part torn half open, and in a career an
+  engineer of as many stars (an engine, a cabin or a command part takes twice the kits and a star more). With fewer
+  kits than it takes, a kerbal mends that share of it and can come back with more; past 60% of its skin gone, it is
+  beyond mending.
 
 ## Install
 
@@ -57,7 +72,8 @@ Copy the `Fragmentation` folder from the download into your KSP's `GameData`, be
 ## Settings
 
 In the Keystone window (the keystone button on the game's toolbar, or Alt-K; Option-K on a Mac): how far a wreck
-slides, how tough parts are, how many pieces there may be and how long they stay, and whether cabins break up too.
+slides, how tough parts are, how many pieces there may be and how long they stay, whether cabins break up too, whether
+what weapons and heat destroy breaks up as well, and whether torn parts can be mended on EVA.
 With Keystone 0.11.0, four finer details in its Advanced view: how many small bits of wreckage, how much earth and how
 many sparks a crash throws, and how loud it is. [All of them](https://github.com/IshiakiZ/ksp-fragmentation/wiki/The-long-description#settings).
 

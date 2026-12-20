@@ -40,7 +40,7 @@ namespace Fragmentation
                     if (p == null) continue;
                     foreach (Renderer r in p.FindModelComponents<Renderer>())
                     {
-                        if (r == null || r is ParticleSystemRenderer) continue;
+                        if (r == null || r is ParticleSystemRenderer || HullPlan.Foreign(r.transform, p.transform)) continue;
                         foreach (Material m in r.sharedMaterials) Ask(m);
                     }
                 }
