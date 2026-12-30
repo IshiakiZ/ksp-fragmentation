@@ -2,7 +2,7 @@
 
 Crafts break apart where they hit.
 
-![A rocket crashing along the runway](src/Fragmentation/img/fragmentation-crash.webp)
+<picture><source type="image/avif" srcset="src/Fragmentation/img/fragmentation-crash.avif"><img alt="A rocket crashing along the runway" src="src/Fragmentation/img/fragmentation-crash.webp"></picture>
 
 **Download:** [0.9.0](https://github.com/IshiakiZ/ksp-fragmentation/releases/latest) · [0.10.0 pre-release](https://github.com/IshiakiZ/ksp-fragmentation/releases/tag/v0.10.0-pre.1) · [SpaceDock](https://spacedock.info/mod/4682)
 
@@ -27,7 +27,7 @@ New in the 0.10.0 pre-release:
 * Torn tanks spray fuel until they're empty, and it might catch fire
 * A full rocket that falls back on the pad crumples from its engines up
 
-![A booster tearing off in the air, with fuel spraying out](src/Fragmentation/img/fragmentation-snap.webp)
+<picture><source type="image/avif" srcset="src/Fragmentation/img/fragmentation-snap.avif"><img alt="A booster tearing off in the air, with fuel spraying out" src="src/Fragmentation/img/fragmentation-snap.webp"></picture>
 
 *Filmed with the 0.10.0 pre-release. All eight of my mods are on, with Scatterer, EVE and TUFX.*
 
