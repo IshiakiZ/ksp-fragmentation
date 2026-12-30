@@ -73,6 +73,9 @@ namespace Fragmentation
         {
             part = p;
             if (armed) return;
+            wheel = p.FindModuleImplementing<ModuleWheelBase>();
+            tyre = wheel != null ? p.FindModuleImplementing<ModuleWheels.ModuleWheelDamage>() : null;
+            folds = wheel != null ? p.FindModuleImplementing<ModuleWheels.ModuleWheelDeployment>() : null;
             original = p.crashTolerance;
             // (high enough that nothing the game measures reaches it: the game then leaves every blow to this mod)
             p.crashTolerance = Mathf.Max(p.crashTolerance, Raised);
@@ -122,6 +125,24 @@ namespace Fragmentation
             pieces[n] = p; pieceIds[n] = p.id;
             piecesKept = n + 1;
         }
+
+        /// <summary>
+        /// (since 0.10.1) A wheel or a landing leg on the ground with its own wheel or foot under it. Pressed down to its stops, as in a landing
+        /// on a small nose wheel, the rest of it brushes the ground (and the game says its wheel is off the ground: it has sunk into it); that is
+        /// not a craft sliding on its belly: the nose wheel of a stock Seahawk was ground through in a third of a second at 48 m/s, and the plane
+        /// went over on its nose. Struck hard, or by what stands before it (a wall), folded away or with its wheel broken, it is hurt like any part.
+        /// </summary>
+        bool Stands(Vector3 up)
+        {
+            if (wheel == null || tyre != null && tyre.isDamaged) return false;
+            if (folds != null && Mathf.Abs(folds.position - folds.deployedPosition) > 0.05f) return false;
+            KSPWheelController w = wheel.Wheel;
+            return w != null && Vector3.Dot(w.WheelDown, up) < -0.5f;
+        }
+        ModuleWheelBase wheel;
+        ModuleWheels.ModuleWheelDamage tyre;
+        ModuleWheels.ModuleWheelDeployment folds;
+        const float StandsTill = 6f;        // m/s into the ground
 
         float lawnAt = -10f;                // when the ground under it was last looked at (see Ground.Lawn), and what it was
         bool lawn;
@@ -178,6 +199,8 @@ namespace Fragmentation
             int n = Mathf.Min(c.contactCount, 6);
             if (n <= 0) return;
             Vector3 rel = c.relativeVelocity;
+            Vector3 up = part.vessel != null ? (Vector3)part.vessel.upAxis : Vector3.up;
+            bool stands = ground && Stands(up);
             float each = c.impulse.magnitude / n;
             bool paved = ground && Crashes.Paved(them);
             // (the space centre's lawns are tagged as its tarmac is: told apart by what is drawn there, looked up a dozen times a second)
@@ -199,6 +222,7 @@ namespace Fragmentation
                 // (the normal is wanted pointing out of what was hit, towards the part)
                 if (Vector3.Dot(normal, h.part.transform.position - cp.point) < 0f) normal = -normal;
                 float along = Vector3.Dot(rel, normal);
+                if (stands && h == this && Mathf.Abs(along) < StandsTill && Vector3.Dot(normal, up) > 0.7f) continue;
                 h.touches++;
                 h.point += cp.point;
                 h.normal += normal;
