@@ -1,6 +1,6 @@
 # Fragmentation
 
-Crafts break apart where they hit.
+Makes your crafts actually break apart where they hit.
 
 <picture><source type="image/avif" srcset="src/Fragmentation/img/fragmentation-crash.avif"><img alt="A rocket crashing along the runway" src="src/Fragmentation/img/fragmentation-crash.webp"></picture>
 
@@ -13,19 +13,19 @@ Crafts break apart where they hit.
 ## What it does
 
 * Parts tear, crumple and dent
-* Tanks split, leak and burst, and spilled fuel burns
-* Wrecks slide on, dig in and throw up dirt the color of the ground
-* Cockpits and pods break too, and the crew with them
-* Weapons, heat and too many g break parts into pieces too
-* Fix torn parts on EVA with the game's repair kits
+* Tanks split, leak and burst, and the fuel that spills out burns
+* Wrecks slide, dig in and throw up dirt that's the same color as the ground
+* Cockpits and pods can break too, and the crew with them
+* Weapons, heat and too many g's break parts into pieces too
+* You can fix torn parts on EVA with the game's repair kits
 * Wrecks, scars and craters stay in your save
 
 New in the 0.10 pre-releases:
 
-* Stiff joints, so rockets don't wobble
-* Turn sideways at speed and joints snap or tanks tear in two
+* The joints are stiff now, so rockets don't wobble
+* If you turn sideways at speed, joints snap or tanks tear in two
 * Torn tanks spray fuel until they're empty, and it might catch fire
-* A full rocket that falls back on the pad crumples from its engines up
+* If a full rocket falls back on the pad, it crumples from its engines up
 
 <picture><source type="image/avif" srcset="src/Fragmentation/img/fragmentation-snap.avif"><img alt="A booster tearing off in the air, with fuel spraying out" src="src/Fragmentation/img/fragmentation-snap.webp"></picture>
 
@@ -47,14 +47,14 @@ Put the `Fragmentation` folder in `GameData`, next to `Keystone`.
 
 ## Settings
 
-Press Alt+K: how far wrecks slide, how tough parts are, how many pieces there are and how long they stay. You can turn off broken cockpits, weapons and heat, EVA repairs, stiff joints and breaking under stress.
+Press Alt+K to change how far wrecks slide, how tough parts are, how many pieces there are and how long they stay. You can also turn off broken cockpits, weapons and heat, EVA repairs, stiff joints and breaking under stress.
 
 ## Good to know
 
 * I can only test on one PC (Windows 11 with an RTX 4080 Super), so tell me how it runs on yours.
-* A normal landing doesn't hurt your craft.
-* Another mod may show a huge crash tolerance when you're about to hit something, because this mod decides what breaks.
-* If you have Kerbal Joint Reinforcement, stiff joints are left to it.
+* A normal landing won't hurt your craft.
+* Another mod might show a huge crash tolerance when you're about to hit something, and that's because this mod decides what breaks.
+* If you have Kerbal Joint Reinforcement, it leaves the stiff joints to that.
 
 ## Feedback
 
@@ -64,4 +64,4 @@ More in the [wiki](https://github.com/IshiakiZ/ksp-fragmentation/wiki).
 
 ## License
 
-[CC BY 4.0](LICENSE): use it, change it and share it, as long as you credit Ishiaki and link back here.
+[CC BY 4.0](LICENSE), so you can use it, change it and share it as long as you credit Ishiaki and link back here.
