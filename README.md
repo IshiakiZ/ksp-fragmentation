@@ -33,7 +33,7 @@ New in the 0.10 pre-releases:
 | --- | --- | --- |
 | <picture><source type="image/avif" srcset="src/Fragmentation/img/fragmentation-snap-close.avif"><img alt="Boosters snapping off" src="src/Fragmentation/img/fragmentation-snap-close.webp"></picture> | <picture><source type="image/avif" srcset="src/Fragmentation/img/fragmentation-pad.avif"><img alt="A full rocket falling back on the pad" src="src/Fragmentation/img/fragmentation-pad.webp"></picture> | <picture><source type="image/avif" srcset="src/Fragmentation/img/fragmentation-plane.avif"><img alt="A plane crash" src="src/Fragmentation/img/fragmentation-plane.webp"></picture> |
 
-*Filmed with the 0.10.0 pre-release. All eight of my mods are on, with Scatterer, EVE and TUFX.*
+*Filmed with the 0.10.0 pre-release and all eight of my mods on, with Scatterer, EVE and TUFX.*
 
 ## You need
 
@@ -51,9 +51,9 @@ Press Alt+K: how far wrecks slide, how tough parts are, how many pieces there ar
 
 ## Good to know
 
-* I can only test on one PC: Windows 11 with an RTX 4080 Super. Tell me how it runs on yours.
+* I can only test on one PC (Windows 11 with an RTX 4080 Super), so tell me how it runs on yours.
 * A normal landing doesn't hurt your craft.
-* Another mod may show a huge crash tolerance when you're about to hit something. That's this mod deciding what breaks.
+* Another mod may show a huge crash tolerance when you're about to hit something, because this mod decides what breaks.
 * If you have Kerbal Joint Reinforcement, stiff joints are left to it.
 
 ## Feedback
@@ -64,4 +64,4 @@ More in the [wiki](https://github.com/IshiakiZ/ksp-fragmentation/wiki).
 
 ## License
 
-[CC BY 4.0](LICENSE). Use it, change it and share it, as long as you credit Ishiaki and link back here.
+[CC BY 4.0](LICENSE): use it, change it and share it, as long as you credit Ishiaki and link back here.
