@@ -43,6 +43,17 @@ namespace Fragmentation
             bursts.Add(new Blown { body = body, lat = body.GetLatitude(at), lon = body.GetLongitude(at), alt = body.GetAltitude(at), at = Time.time, reach = reach });
         }
 
+        static bool noLeaking;
+        /// <summary>(0.10.0) A mist of fuel said to the explosions mod, in the wake of a craft. False where it draws none of it (an older copy of that mod, no air, too slow).</summary>
+        bool Leaking(int id, Vector3 at, Vector3d going, float kilograms, float wide, Vessel v)
+        {
+            if (noLeaking) return false;
+            // (how much of the air the craft holds up: what a wind sees of it from the way it is going, as its loads are worked out)
+            float drag = strains.TryGetValue(v, out Strain s) ? s.Facing((Vector3)going) : 2f;
+            try { return Feed.Leaking(id, at, going, kilograms, wide, Mathf.Max(1f, drag)); }
+            catch (Exception) { noLeaking = true; return false; }
+        }
+
         void Say()
         {
             float t = Time.time;
@@ -81,6 +92,8 @@ namespace Fragmentation
                 Vector3 side = Vector3.ProjectOnPlane(way, up);
                 if (side.sqrMagnitude < 0.04f) side = Vector3.ProjectOnPlane(p.transform.right, up);
                 Vector3 along = Vector3.Dot(way, up) < 0f ? (side.normalized * 0.75f + up * 0.6f).normalized : (way + up * 0.35f).normalized;
+                // ((0.10.0) torn open in flight and not alight: a white mist streaming out behind it, as wide as its wake)
+                if (leak.aloft && !leak.lit && Leaking((int)p.flightID * 7 + 3, at, going, leak.flow * 1000f, leak.wide, v)) continue;
                 if (leak.lit && v == chosen)
                 {
                     riding.Add(v);
@@ -93,6 +106,14 @@ namespace Fragmentation
                     try { Feed.Trail((int)p.flightID * 7 + 3, at + along * (0.3f + size), going, size * 1.5f, leak.lit ? 0.7f : 0.3f * strength, leak.lit ? 0.8f * strength : 0f, leak.lit ? leak.shade : 0.82f, leak.lit ? leak.warm : 0f, leak.tint, leak.lit ? 10f : 5f); }
                     catch (Exception) { noTrails = true; }
                 }
+            }
+            // ---- (0.10.0) the torn end of a tank on the other half of the craft: what was in it, streaming out behind that
+            if (FeedLeaks) foreach (Pouring pour in pourings)
+            {
+                Part p = pour.on;
+                if (p == null || p.vessel == null || pour.flow < 0.5f) continue;
+                Rigidbody rb = BodyOf(p);
+                Leaking(pour.id, p.transform.TransformPoint(pour.local), (rb != null ? (Vector3d)rb.velocity : p.vessel.srf_velocity - frame) + frame, pour.flow, pour.wide, p.vessel);
             }
             // ---- the fire on a wreck whose tank went up: it goes on with the wreck as it slides, flame and black smoke streaming behind it,
             // and dies down over twenty seconds or so

@@ -15,7 +15,10 @@ weight; one crushed in, torn open or burst by its own fuel goes to pieces, and i
 with it, as the game kills a crew. From 0.8.0: the scar, its clods and the dust in the
 ground's own colour; nothing but solid propellant burns on where there is no air to burn
 in (Duna, Eve, the Mun, high up); what burns goes by the game's clock in time warp; and
-the pieces a burst throws keep the speed the wreck had.
+the pieces a burst throws keep the speed the wreck had. From 0.10.0: joints that hold stiff
+in flight, and that snap, or tear the tank beside them, when a craft is turned sideways at
+speed or pulled far too hard; fuel that streams out of a torn tank and may or may not
+catch; and a full rocket that falls back on its pad crumples from its engines up.
 
 INSTALL
   This mod needs Keystone 0.11 or later, the base it stands on, which is a separate download:
@@ -30,7 +33,7 @@ INSTALL
 USE
   Nothing to do: crash something. The settings (how far a wreck slides, how tough parts are,
   how many pieces there may be and for how long, leaks and fires, whether cabins break up
-  too, and switching it off) are
+  too, stiff joints, craft breaking up under load, and switching it off) are
   in the Keystone window: the keystone button on the game's toolbar, or Option-K on a Mac
   and Alt-K elsewhere. Then turn to Fragmentation.
 

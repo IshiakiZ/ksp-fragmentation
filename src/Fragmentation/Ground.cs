@@ -88,7 +88,9 @@ namespace Fragmentation
         /// What the ground of a world is at a place, from its biome there: on Kerbin its ice caps and tundra snow, its deserts, badlands
         /// and shores sand, its mountains rock, the rest soil; the airless moons' dust (the Mun, Ike, Bop, Pol, Tylo, Dres); Minmus's
         /// flats ice and its slopes dust; Duna's sand and its poles ice; Laythe's dunes and shores sand; Vall and Eeloo ice; Moho and
-        /// Gilly rock; a world not named, soil (or snow where its biome is called icy, polar or snowy).
+        /// Gilly rock. A world not named (a planet pack's, Real Solar System's), by its air and its seas, since 2026-12-27: with no air
+        /// dust, as the Moon (ice where its biome is called so); with air but no sea sand, as Mars; with both as Kerbin. Until then soil
+        /// everywhere, turf thrown up on airless moons.
         /// </summary>
         public static Kind KindAt(CelestialBody b, double lat, double lon)
         {
@@ -99,11 +101,7 @@ namespace Fragmentation
             bool icy = biome.Contains("ice") || biome.Contains("snow") || biome.Contains("polar") || biome.Contains("pole") || biome.Contains("glacier");
             switch (b.bodyName)
             {
-                case "Kerbin":
-                    if (icy || biome.Contains("tundra")) return Kind.Snow;
-                    if (biome.Contains("desert") || biome.Contains("badlands") || biome.Contains("shore") || biome.Contains("beach")) return Kind.Sand;
-                    if (biome.Contains("mountain")) return Kind.Rock;
-                    return Kind.Soil;
+                case "Kerbin": return Living(biome, icy);
                 case "Mun": case "Ike": case "Bop": case "Pol": case "Tylo": case "Dres": return Kind.Regolith;
                 case "Minmus": return biome.Contains("flat") ? Kind.Ice : Kind.Regolith;
                 case "Duna": return icy ? Kind.Ice : Kind.Sand;
@@ -111,7 +109,18 @@ namespace Fragmentation
                 case "Vall": case "Eeloo": return Kind.Ice;
                 case "Moho": case "Gilly": return Kind.Rock;
             }
-            return icy ? Kind.Snow : Kind.Soil;
+            if (!b.atmosphere) return icy ? Kind.Ice : Kind.Regolith;
+            if (!b.ocean) return icy ? Kind.Ice : biome.Contains("mountain") || biome.Contains("volcan") || biome.Contains("rock") ? Kind.Rock : Kind.Sand;
+            return Living(biome, icy);
+        }
+
+        /// <summary>The ground of a world with air and seas, by the name of the place's biome: Kerbin's, and one like it.</summary>
+        static Kind Living(string biome, bool icy)
+        {
+            if (icy || biome.Contains("tundra")) return Kind.Snow;
+            if (biome.Contains("desert") || biome.Contains("badlands") || biome.Contains("dune") || biome.Contains("shore") || biome.Contains("beach") || biome.Contains("coast")) return Kind.Sand;
+            if (biome.Contains("mountain")) return Kind.Rock;
+            return Kind.Soil;
         }
 
         // ---- the colour of the ground (since 2026-11-23, not yet released)
@@ -165,8 +174,27 @@ namespace Fragmentation
         {
             seen = Color.grey;
             if (!Physics.Raycast(at + up * 3f, -up, out RaycastHit hit, 12f, 1 << 15, QueryTriggerInteraction.Ignore) || !TerrainColour(hit, out Color vertex)) return false;
-            seen = Seen(vertex, SeenOn(body, DrawnWith(hit)));
+            Material with = DrawnWith(hit);
+            // ((0.10), since 2026-12-27) On a world whose drawing was not measured (a planet pack's, or any that Parallax paints), as
+            // Volumetric Explosions saw it drawn when the craft came near: its GroundLook, which the versions before 0.14.4 have not.)
+            if (!lookless && !Measured(body, with))
+            {
+                try { if (Looked(body, at, out seen)) return true; }
+                catch (Exception) { lookless = true; }
+            }
+            seen = Seen(vertex, SeenOn(body, with));
             return true;
+        }
+
+        static bool lookless;
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+        static bool Looked(CelestialBody body, Vector3 at, out Color seen) => VolumetricExplosions.GroundLook.At(body, (Vector3d)at, out seen);
+
+        /// <summary>Whether how the terrain's colours look drawn was measured on this world as it is drawn here (seenOn).</summary>
+        static bool Measured(CelestialBody body, Material drawnWith)
+        {
+            bool parallax = drawnWith != null && drawnWith.shader != null && drawnWith.shader.name.IndexOf("Parallax", StringComparison.OrdinalIgnoreCase) >= 0;
+            return body != null && seenOn.ContainsKey(parallax ? body.bodyName + " Parallax" : body.bodyName);
         }
 
         /// <summary>What the terrain is drawn with where a ray met it: its quad's material (null where it met something else).</summary>

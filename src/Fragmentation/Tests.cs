@@ -60,6 +60,8 @@ namespace Fragmentation
             Vector3 axis = side ? Vector3.Cross(level, up).normalized : (level * Mathf.Cos(pitch) + up * Mathf.Sin(pitch)).normalized;
             Vector3 face = Vector3.ProjectOnPlane(up, axis);
             if (face.sqrMagnitude < 1e-4f) face = Vector3.ProjectOnPlane(level, axis);
+            // ("roll=180": a plane the right way up. Its belly is what is turned upward here: thrown so, every plane landed on its fin, 2026-12-28)
+            face = Quaternion.AngleAxis(Num(words, "roll", 0f), axis) * face;
             Quaternion turn = Quaternion.LookRotation(face.normalized, axis);
             v.SetRotation(turn);
             Vector3d moved = v.transform.position;
@@ -203,7 +205,7 @@ namespace Fragmentation
             " catch=" + F(Crashes.CatchPaved) + " wearpaved=" + F(Crashes.WearPaved) + " wearsoil=" + F(Crashes.WearSoil) + " vault=" + F(Crashes.Vault) + " hold=" + (Crashes.HoldWrecks ? 1 : 0) + " rolls=" + (Crashes.BrakeRolling ? 1 : 0) + " strikes=" + (Crashes.GripStrikes ? 1 : 0) +
             " hops=" + (Crashes.BridgeHops ? 1 : 0) + " spinlost=" + F(Crashes.SpinLost) + " rollplough=" + F(Crashes.RollPlough) + " lawn=" + (Crashes.TellLawn ? 1 : 0) + " ground=" + Crashes.TestGround +
             " shadows=" + F(Piece.ShadowsFrom) + " bits=" + (Fragmentation.Bits.TestNone ? 0 : 1) + " bitpaint=" + F(Fragmentation.Bits.TestPaint) + " modules=" + (Crashes.TestQuiet ? 0 : 1) + " most=" + Piece.MostOverride + " singular=" + F(Mat3.Singular) + " partedmost=" + F(Crashes.PartedMost) + " partedspin=" + F(Crashes.PartedSpin) +
-            " budget=" + (Crashes.EnergyBudget ? 1 : 0) + " latempty=" + F(Crashes.LatEmpty) + " latfull=" + F(Crashes.LatFull) + " sideleast=" + F(Crashes.SideLeast) +
+            " budget=" + (Crashes.EnergyBudget ? 1 : 0) + " goeson=" + (Crashes.GoesOn ? 1 : 0) + "/" + Crashes.WentOn + " latempty=" + F(Crashes.LatEmpty) + " latfull=" + F(Crashes.LatFull) + " sideleast=" + F(Crashes.SideLeast) +
             " louder=" + F(Sounds.LouderBy) + " inwindow=" + Sounds.InWindow + " hitcurve=" + F(Sounds.HitCurve) +
             " breakup=" + (Crashes.BreakUp ? 1 : 0) + " breakslow=" + F(Crashes.BreakSlow) + " breakfast=" + F(Crashes.BreakFast) + " burstbreak=" + F(Crashes.BurstBreak) +
             " biggest0=" + F(Crashes.BreakBiggest0) + " biggest1=" + F(Crashes.BreakBiggest1) + " breakpower=" + F(Crashes.BreakPower) + " breakkept=" + F(Crashes.BreakKept) +
@@ -234,6 +236,22 @@ namespace Fragmentation
         {
             if (asBuilt == null) asBuilt = Words();
             if ((words ?? "").Trim().ToLowerInvariant() == "reset") words = asBuilt;
+            Crashes.HoldStiff = Num(words, "stiff", Crashes.HoldStiff ? 1 : 0) > 0.5f;
+            Crashes.LetSnap = Num(words, "snap", Crashes.LetSnap ? 1 : 0) > 0.5f;
+            Strain.Settles = Num(words, "settles", Strain.Settles);
+            Crashes.HoledShare = Num(words, "holedshare", Crashes.HoledShare);
+            Strain.WindFrom = Num(words, "windfrom", Strain.WindFrom);
+            Strain.WindFull = Num(words, "windfull", Strain.WindFull);
+            Strain.StrutTakes = Num(words, "struttakes", Strain.StrutTakes);
+            Strain.GoesAfter = Num(words, "goesafter", Strain.GoesAfter);
+            Strain.BendStack = Num(words, "bendstack", Strain.BendStack);
+            Strain.PullStack = Num(words, "pullstack", Strain.PullStack);
+            Strain.LeastG = Num(words, "leastg", Strain.LeastG);
+            Strain.PullG = Num(words, "pullg", Strain.PullG);
+            Strain.WingTakes = Num(words, "wingtakes", Strain.WingTakes);
+            Strain.PlaneG = Num(words, "planeg", Strain.PlaneG);
+            Strain.SideG = Num(words, "sideg", Strain.SideG);
+            Strain.SideQ = Num(words, "sideq", Strain.SideQ);
             Marks.ReadColours = Num(words, "readcolours", Marks.ReadColours ? 1 : 0) > 0.5f;
             Ground.SeenGain = Num(words, "seengain", Ground.SeenGain);
             Ground.SeenSaturation = Num(words, "seensat", Ground.SeenSaturation);
@@ -288,6 +306,7 @@ namespace Fragmentation
             Crashes.PartedMost = Num(words, "partedmost", Crashes.PartedMost);
             Crashes.PartedSpin = Num(words, "partedspin", Crashes.PartedSpin);
             Crashes.EnergyBudget = Num(words, "budget", Crashes.EnergyBudget ? 1 : 0) > 0.5f;
+            Crashes.GoesOn = Num(words, "goeson", Crashes.GoesOn ? 1 : 0) > 0.5f;
             Crashes.LatEmpty = Num(words, "latempty", Crashes.LatEmpty);
             Crashes.LatFull = Num(words, "latfull", Crashes.LatFull);
             Crashes.SideLeast = Num(words, "sideleast", Crashes.SideLeast);
@@ -506,6 +525,57 @@ namespace Fragmentation
         }
 
         public static string Notes() => Crashes.Notes(60);
+
+        /// <summary>(0.10.0) The game's physics warp at a place in its list, as the player's Alt and full stop set it ("3": four times; "0": none).</summary>
+        public static string PhysicsWarp(string rate)
+        {
+            if (TimeWarp.fetch == null || !int.TryParse(rate, out int at)) return "no warp to set";
+            TimeWarp.fetch.Mode = TimeWarp.Modes.LOW;
+            TimeWarp.SetRate(at, true, false);
+            return "physics warp " + TimeWarp.CurrentRate.ToString("F1", CultureInfo.InvariantCulture) + ", a step " + Time.fixedDeltaTime.ToString("F3", CultureInfo.InvariantCulture) + " s";
+        }
+
+        /// <summary>
+        /// (0.10.0) What the craft flown carries at its joints and in its tanks' walls (see Strain): "now", the hardest loaded this moment; "peaks",
+        /// the hardest each has been loaded since "clear" (or since it began to fly); with how many to say ("peaks 20").
+        /// </summary>
+        public static string Strained(string words)
+        {
+            Vessel v = FlightGlobals.ActiveVessel;
+            Strain s = Crashes.Instance != null ? Crashes.Instance.StrainOf(v) : null;
+            if (s == null) return "nothing worked out for " + (v != null ? v.GetDisplayName() : "no craft") + (v != null ? " (" + v.situation + ")" : "");
+            if (words != null && words.StartsWith("clear")) { s.Forget(); Crashes.StrainTicks = Crashes.StrainSteps = 0; return "cleared"; }
+            if (words != null && words.StartsWith("all"))
+                return string.Format(CultureInfo.InvariantCulture, "{0}|{1:F3}|{2:F2}|{3:F2}|{4:F3}|{5:F2}|{6}|{7:F3}|{8:F3}|{9:F3}|{10:F2}\n", v.GetDisplayName(), s.mass, v.altitude, v.srfSpeed, v.dynamicPressurekPa,
+                                     Vector3.Angle(v.srf_velocity, v.ReferenceTransform.up), s.known ? 1 : 0, s.gains.magnitude, s.measured.magnitude, s.badly, s.wind) + s.All();
+            bool peaks = words != null && words.StartsWith("peaks");
+            int most = 12;
+            foreach (string one in (words ?? "").Split(' ')) if (int.TryParse(one, out int k)) most = k;
+            var o = new StringBuilder();
+            CultureInfo inv = CultureInfo.InvariantCulture;
+            o.Append(v.GetDisplayName() + ": " + s.links.Count + " bodies of " + v.parts.Count + " parts, " + s.mass.ToString("F2", inv) + " t; at " + v.altitude.ToString("F0", inv) + " m, " + v.srfSpeed.ToString("F0", inv) + " m/s, q "
+                     + v.dynamicPressurekPa.ToString("F1", inv) + " kPa, " + Vector3.Angle(v.srf_velocity, v.ReferenceTransform.up).ToString("F0", inv) + " deg off its way; speeds up " + s.gains.magnitude.ToString("F1", inv) + " m/s2, measured "
+                     + s.measured.magnitude.ToString("F1", inv) + " (the last step reckoned " + s.expected.magnitude.ToString("F1", inv) + ", apart " + (s.measured - s.expected).magnitude.ToString("F2", inv) + ")" + "; flown badly " + s.badly.ToString("F2", inv) + " (wind across it " + s.wind.ToString("F1", inv) + " kPa); snapped " + Crashes.Snapped + ", ripped " + Crashes.Ripped + (s.known ? "" : " NOT KNOWN")
+                     + ", turning " + (s.turning.magnitude * Mathf.Rad2Deg).ToString("F1", inv) + " deg/s2; " + (Crashes.StrainTicks * 1e6 / System.Diagnostics.Stopwatch.Frequency / Math.Max(1, Crashes.StrainSteps)).ToString("F0", inv) + " us a step\n");
+            var list = new List<Strain.Link>(s.links);
+            list.Sort((a, b) => peaks ? Mathf.Max(b.peak, b.wallPeak).CompareTo(Mathf.Max(a.peak, a.wallPeak)) : Mathf.Max(b.load, b.wall).CompareTo(Mathf.Max(a.load, a.wall)));
+            for (int k = 0; k < list.Count && k < most; k++)
+            {
+                Strain.Link l = list[k];
+                Part p = l.part;
+                if (p == null) continue;
+                PartJoint j = p.attachJoint;
+                string stock = j != null && j.joints != null && j.joints.Count > 0 && j.joints[0] != null
+                    ? j.joints.Count + "x" + j.joints[0].breakForce.ToString("F0", inv) + "/" + j.joints[0].breakTorque.ToString("F0", inv) + (j.joints[0].angularXMotion == ConfigurableJointMotion.Locked ? " locked" : " spring " + j.stiffness.ToString("F0", inv)) : "no joint";
+                o.Append((p.partInfo != null ? p.partInfo.title : p.name) + (p.parent != null ? " on " + (p.parent.partInfo != null ? p.parent.partInfo.title : p.parent.name) : " (root)") + (l.up < 0 ? "" : l.stack ? ", stack " : ", side ") + l.wide.ToString("F2", inv) + " m, game's " + stock + ": ");
+                if (peaks) o.Append("joint " + l.peak.ToString("F2", inv) + " (bend " + l.peakBend.ToString("F0", inv) + " kNm, pull " + l.peakPull.ToString("F0", inv) + ", shear " + l.peakShear.ToString("F0", inv) + " kN, twist " + l.peakTwist.ToString("F0", inv) + "; takes " + l.takesBend.ToString("F0", inv) + ", " + l.takesPull.ToString("F0", inv) + ", q " + l.peakQ.ToString("F1", inv) + ")"
+                                    + (l.tube ? "; wall " + l.wallPeak.ToString("F2", inv) + " (" + l.bore.ToString("F2", inv) + " x " + l.length.ToString("F1", inv) + " m, bend " + l.wallPeakBend.ToString("F0", inv) + " at " + l.wallPeakPlace.ToString("F1", inv) + ")" : ""));
+                else o.Append("joint " + l.load.ToString("F2", inv) + " (bend " + l.bend.ToString("F0", inv) + " kNm, pull " + l.pull.ToString("F0", inv) + ", shear " + l.shear.ToString("F0", inv) + " kN, twist " + l.twist.ToString("F0", inv) + "; takes " + l.takesBend.ToString("F0", inv) + ", " + l.takesPull.ToString("F0", inv) + ")"
+                              + (l.tube ? "; wall " + l.wall.ToString("F2", inv) + " (" + l.bore.ToString("F2", inv) + " x " + l.length.ToString("F1", inv) + " m, bend " + l.wallBend.ToString("F0", inv) + ", pull " + l.wallPull.ToString("F0", inv) + " at " + l.wallAt.ToString("F1", inv) + ")" : ""));
+                o.Append("\n");
+            }
+            return o.ToString();
+        }
 
         /// <summary>
         /// The blows' energy budget (see Crashes.energyScale): the last step with strikes beyond their tolerance, the share of its own energy

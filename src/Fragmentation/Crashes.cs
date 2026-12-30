@@ -52,6 +52,19 @@ namespace Fragmentation
         public double had;                   // kilograms of propellant when it split
         public int tint;                     // the fire's colours, as the explosions mod has them: 0 fuel, 1 solid propellant, 2 monopropellant
         public float shade = 0.06f, warm = 0.35f;     // its smoke where it burns: how light, how brown
+        // ---- (0.10.0) torn open in flight (see Crashes.Opened): what does not catch streams out behind it as a white mist
+        public bool aloft;
+        public float empties = 2.5f;         // seconds for all but a third of it to run out
+        public float wide = 0.2f;            // half the width of what comes out, metres
+    }
+
+    /// <summary>(0.10.0) What was in the end of a tank that went with the part beside it (see Stump): it pours out of that end, or what is left of it does.</summary>
+    public sealed class Pouring
+    {
+        public Part on;                      // the part the torn end is on
+        public Vector3 local;                // where it comes out, in that part's axes
+        public float left, empties, flow, wide;       // kilograms; seconds; kilograms a second, last step; metres
+        public int id;
     }
 
     /// <summary>
@@ -202,11 +215,11 @@ namespace Fragmentation
             GameEvents.onVesselGoOnRails.Add(OnRails);
             // (Everything that names the explosions mod is in Feed, and Feed is not touched unless that mod is there: so
             // this one loads, and works, where it is not.)
-            if (!Installed()) Why = "Without the Volumetric Explosions mod there are no leaks, smoke or dust: the explosions are the game's own.";
+            if (!Installed()) Why = "Leaks, fires and dust need Volumetric Explosions";
             else
             {
                 try { Feed.Hook(Asked); hooked = true; }
-                catch (Exception ex) { Why = "Leaks, smoke and dust need a newer Volumetric Explosions than the one installed (" + ex.GetType().Name + "): get the one in this mod's download."; }
+                catch (Exception ex) { Why = "Update Volumetric Explosions (" + ex.GetType().Name + ")"; }
                 // ((0.9.0) and a part destroyed by a weapon or heat, as that mod asks: an older one does not, and this throws)
                 // ((0.9.0) and each of BD Armory's rounds that strikes a part, as that mod tells it (its Level 10): an older one does not)
                 if (hooked) { try { Feed.HookHoled(Holes.Shot); holing = true; } catch (Exception) { Frag.Log("bullet holes need a newer Volumetric Explosions: the one installed does not tell of rounds striking parts"); } }
@@ -214,6 +227,7 @@ namespace Fragmentation
             }
             if (Why.Length > 0) Frag.Log(Why);
             if (hooked) StartCoroutine(WarmUp());
+            StrainStart();
         }
 
         /// <summary>
@@ -329,6 +343,7 @@ namespace Fragmentation
         {
             GameEvents.OnCollisionEnhancerHit.Remove(Punched);
             GameEvents.onVesselGoOnRails.Remove(OnRails);
+            StrainStop();
             if (hooked) { try { Feed.Unhook(Asked); } catch (Exception) { } }
             if (breaking) { try { Feed.UnhookBreaking(Struck); } catch (Exception) { } }
             if (holing) { try { Feed.UnhookHoled(Holes.Shot); } catch (Exception) { } }
@@ -346,7 +361,7 @@ namespace Fragmentation
 
         void Panel()
         {
-            GUILayout.Label((Why.Length > 0 ? Why + "\n" : "") + Report, Keystone.Host.Small);
+            if (Why.Length > 0) GUILayout.Label(Why, Keystone.Host.Small);
         }
 
         // ================================================================== who may crash
@@ -735,6 +750,7 @@ namespace Fragmentation
                 stepping.Clear();
                 stepping.AddRange(wrecks.Values);
                 foreach (Wreck w in stepping) { Step(w, dt, now); Water(w, dt, now); }
+                Give(now);
                 t = Prof.Now;
                 Leaks(dt, now);
                 Pools(dt * WarpRate);
@@ -951,6 +967,25 @@ namespace Fragmentation
 #endif
                 }
                 bool jolted = strikes > 0;
+                // ((0.10.0) Can anything that touches the ground hold the craft up? The physics takes every part for hard as rock and has
+                // stopped the whole craft in the one step, whatever it stands on. Where each part that touches is crushed right through by its
+                // blow, that push was never there: every part is given back the way it was going before the step, and the blows below take
+                // from it what the crushed parts took, so that the craft does go on into the ground that much slower for the next part to
+                // take. (As meant since 0.1.0, and not so where the physics had stopped it: a full Kerbal X that fell back on its pad at
+                // 43 m/s lost the one engine it came down on, and stood there, 2026-12-28.))
+                if (GoesOn && s3 > 0f && Crushed(w, b, frame, g * dt))
+                {
+                    foreach (Hits h in w.hits)
+                    {
+                        Rigidbody rb = h != null && h.part != null && h.lastKnown ? h.part.rb : null;
+                        if (rb == null || rb.isKinematic) continue;
+                        rb.velocity = h.lastVelocity + g * dt;
+                        rb.angularVelocity = h.lastSpin;
+                    }
+                    b.Of(v);
+                    V0 = b.V; W0 = b.W;
+                    WentOn++;
+                }
                 foreach (Hits h in touching)
                 {
                     Vector3 c = h.point / h.touches, n = (h.normal / h.touches).normalized;
@@ -1017,6 +1052,23 @@ namespace Fragmentation
             {
                 foreach (Hits h in touching) if (h != null) h.Clear();
             }
+        }
+
+        /// <summary>(0.10.0) Whether every part that touches the ground in this step is crushed right through by its blow there (see Step): one that is not, or only rests there, holds the craft up.</summary>
+        bool Crushed(Wreck w, Body b, Vector3 frame, Vector3 fall)
+        {
+            bool any = false;
+            foreach (Hits h in touching)
+            {
+                if (!h.ground) continue;
+                Vector3 c = h.point / h.touches, n = (h.normal / h.touches).normalized;
+                if (n.sqrMagnitude < 0.5f) continue;
+                if (!h.lastKnown) return false;
+                float into = -Vector3.Dot(h.lastVelocity + Vector3.Cross(h.lastSpin, c - h.lastCentre) + fall + frame, n), t = h.Tolerance;
+                if (into <= t || energyScale * 0.5f * b.MassAlong(c, n) * (into * into - t * t) <= Capacity(h, n) * Mathf.Max(0f, 1f - h.crushed)) return false;
+                any = true;
+            }
+            return any;
         }
 
         /// <summary>
@@ -1402,6 +1454,8 @@ namespace Fragmentation
         float thudAt = -10f;
         int strikes = 1;                     // how many parts of the craft being stepped strike the ground in this step
         float energyScale = 1f;              // and the share of its own energy each of their blows is given, so that all of them spend no more than the craft has (see Step)
+        public static bool GoesOn = true;         // ((0.10.0) development build: off, a craft whose lowest part is crushed through is left as the physics stopped it)
+        public static int WentOn;                 // (in how many steps one went on)
         public static bool EnergyBudget = true;   // (development build: off, each blow has the whole of its own energy, as it had before the budget, to compare)
 #if DEV
         // (development build: the last step whose blows were scaled, what they asked and what the craft had, kilojoules; the least scale
@@ -1734,8 +1788,9 @@ namespace Fragmentation
                     else { SpawnTorn(w, h, hull); didSpawn = true; }
                 }
                 // (a part about to go altogether takes its small parts with it: they are not let go first)
-                // (and an engine, whose meshes come away whole, once it is worn or crushed right through)
-                if (hull.Left < 0.15f || (hull.plan.engine && h.damage >= 1f)) { h.sever = false; Break(w, h, true); return; }
+                // (and an engine, whose meshes come away whole, once it is worn or crushed right through; (0.10.0) and any part crushed
+                // right through, which holds nothing up any more)
+                if (hull.Left < 0.15f || (hull.plan.engine && h.damage >= 1f) || (GoesOn && h.crushed >= 1f)) { h.sever = false; Break(w, h, true); return; }
                 // (since 0.5.0: a crewed cabin broken open goes to pieces, and its crew with it)
                 if (Crewed(p) && CabinBroken(h, hull)) { h.sever = false; h.why = (h.crushed >= CabinCrush ? "its cabin crushed in (" : "its cabin torn open (") + h.why + ")"; Break(w, h, true); return; }
                 if (h.sever) { h.sever = false; if (!severing.Contains(h)) { severing.Add(h); severingWreck.Add(w); } }
@@ -2090,7 +2145,7 @@ namespace Fragmentation
             double kg = 0;
             if (p != null && p.Resources != null)
                 foreach (PartResource r in p.Resources)
-                    if (r != null && r.info != null && r.amount > 0 && (r.resourceName == "Oxidizer" || r.resourceName.IndexOf("Oxygen", StringComparison.OrdinalIgnoreCase) >= 0 || r.resourceName == "LOX" || r.resourceName == "NTO"))
+                    if (r != null && r.info != null && r.amount > 0 && Keystone.Propellants.IsOxidiser(Keystone.Propellants.What(r.resourceName)))
                         kg += r.amount * r.info.density * 1000.0;
             return kg;
         }
@@ -2118,25 +2173,31 @@ namespace Fragmentation
             double kg = 0;
             if (p != null && p.Resources != null)
                 foreach (PartResource r in p.Resources)
-                    if (r != null && r.info != null && r.amount > 0 && (r.resourceName == "MonoPropellant" || r.resourceName.IndexOf("Hydrazine", StringComparison.OrdinalIgnoreCase) >= 0)) kg += r.amount * r.info.density * 1000.0;
+                    if (r != null && r.info != null && r.amount > 0 && MonoLike(Keystone.Propellants.What(r.resourceName))) kg += r.amount * r.info.density * 1000.0;
             return kg;
         }
 
         /// <summary>(Since 0.3.0.) Whether a resource lies on the ground as a liquid when it runs out: not one kept frozen (liquid hydrogen,
-        /// oxygen and methane boil away at once), nor a solid or a gas.</summary>
+        /// oxygen and methane boil away at once), nor a solid or a gas. (Names read as Keystone reads them since 2026-12-23: "CooledLOX"
+        /// lay in pools until then, and hydrogen peroxide, a liquid, boiled away for the hydrogen in its name.)</summary>
         static bool Pools(PartResource r)
         {
             string name = r.resourceName;
-            return !(name == "SolidFuel" || name.IndexOf("Hydrogen", StringComparison.OrdinalIgnoreCase) >= 0 || name.IndexOf("Oxygen", StringComparison.OrdinalIgnoreCase) >= 0
-                     || name.IndexOf("Methane", StringComparison.OrdinalIgnoreCase) >= 0 || name.IndexOf("Gas", StringComparison.OrdinalIgnoreCase) >= 0);
+            Keystone.Stuff s = Keystone.Propellants.What(name);
+            return !(s == Keystone.Stuff.Solid || Keystone.Propellants.IsCold(s) || s == Keystone.Stuff.Inert || s == Keystone.Stuff.Electric
+                     || name.IndexOf("Gas", StringComparison.OrdinalIgnoreCase) >= 0);
         }
 
+        /// <summary>Whether a resource feeds a fire: anything but charge, air, ore, water, the gases that do not burn and a reactor's
+        /// fuel (a name not known is taken as one that does, as it always was).</summary>
         static bool Burns(PartResource r)
         {
             if (r == null || r.info == null) return false;
-            string name = r.resourceName;
-            return !(name == "ElectricCharge" || name == "Ablator" || name == "IntakeAir" || name == "Ore" || name == "XenonGas" || name.IndexOf("Water", StringComparison.OrdinalIgnoreCase) >= 0);
+            return Keystone.Propellants.CanBurn(Keystone.Propellants.What(r.resourceName));
         }
+
+        /// <summary>What goes off by itself, as a monopropellant does: the game's own, hydrazine, hydrogen peroxide.</summary>
+        static bool MonoLike(Keystone.Stuff s) => s == Keystone.Stuff.Mono || s == Keystone.Stuff.Hydrazine || s == Keystone.Stuff.Peroxide;
 
         /// <summary>Kilograms of whatever in the part burns.</summary>
         public static double Propellant(Part p, bool solidOnly = false)
@@ -2147,7 +2208,7 @@ namespace Fragmentation
             {
                 if (r == null || r.info == null || r.amount <= 0) continue;
                 string name = r.resourceName;
-                bool solid = name == "SolidFuel" || name.IndexOf("Solid", StringComparison.OrdinalIgnoreCase) >= 0;
+                bool solid = Keystone.Propellants.What(name) == Keystone.Stuff.Solid;
                 if (solidOnly && !solid) continue;
                 if (!Burns(r)) continue;
                 kg += r.amount * r.info.density * 1000.0;
@@ -2245,6 +2306,14 @@ namespace Fragmentation
         void Leaks(float dt, float now)
         {
             int wentUp = 0;
+            for (int n = pourings.Count - 1; n >= 0; n--)
+            {
+                Pouring pour = pourings[n];
+                if (pour.on == null || pour.on.State == PartStates.DEAD || pour.left < 1f) { pourings.RemoveAt(n); continue; }
+                float out_ = pour.left * (1f - Mathf.Exp(-dt / pour.empties));
+                pour.left -= out_;
+                pour.flow = out_ / Mathf.Max(dt, 1e-4f);
+            }
             for (int n = leaks.Count - 1; n >= 0; n--)
             {
                 Leak leak = leaks[n];
@@ -2253,7 +2322,7 @@ namespace Fragmentation
                 Part p = h.part;
                 // What runs out: a third or so of it a second, the rest still in it when it goes.
                 double lost = 0, liquid = 0;
-                float share = 1f - Mathf.Exp(-dt / 2.5f);
+                float share = 1f - Mathf.Exp(-dt / leak.empties);
                 if (p.Resources != null)
                     foreach (PartResource r in p.Resources)
                     {
@@ -2264,9 +2333,17 @@ namespace Fragmentation
                         if (Pools(r)) liquid += out_ * r.info.density;
                     }
                 leak.flow = (float)(lost / Math.Max(dt, 1e-4f));
+                // ((0.10.0) what streams out of a tank torn open in flight catches from another that goes up beside it, if it can burn there)
+                if (leak.aloft && !leak.lit && bursts.Count > 0 && now - leak.began > 0.04f && (Breathes(p) || Oxidiser(p) > 1.0) && Propellant(p) > 5.0
+                    && Beside(p.transform.TransformPoint(leak.local), now))
+                {
+                    leak.lit = true;
+                    leak.until = Mathf.Min(leak.until, now + Random.Range(0.05f, 0.3f));
+                    Note(Name(h) + ": what streams out of it catches from the one beside it");
+                }
                 // (since 0.3.0: what runs out falls to the ground under the hole, if it is within forty metres, and stains it;
                 // and alight, it burns there as a pool: see Marks.Spill)
-                if (liquid > 0 && (Frag.Spills == null || Frag.Spills.Value))
+                if (liquid > 0 && !leak.aloft && (Frag.Spills == null || Frag.Spills.Value))
                 {
                     Vector3 hole = p.transform.TransformPoint(leak.local), up = FlightGlobals.getUpAxis(p.vessel != null ? p.vessel.mainBody : FlightGlobals.currentMainBody, hole);
                     if (Physics.Raycast(hole + up * 0.3f, -up, out RaycastHit below, 40f, 1 << 15, QueryTriggerInteraction.Ignore))
@@ -2442,6 +2519,8 @@ namespace Fragmentation
         {
             if (h.gone || h.doomed) return;
             h.doomed = true;
+            // ((0.10.0) and while it waits its turn it holds nothing up)
+            if (GoesOn && h.part != null) try { foreach (Collider c in h.part.GetPartColliders()) if (c != null) c.enabled = false; if (h.hull != null) h.hull.HoldNothing(); if (h.part.collisionEnhancer != null) h.part.collisionEnhancer.enabled = false; } catch (Exception) { }
             doomed.Enqueue(new Doomed { w = w, h = h, blown = blown, other = h.other });
         }
 
@@ -2479,7 +2558,7 @@ namespace Fragmentation
             if (solid && p.Resources != null)
             {
                 foreach (PartResource r in p.Resources)
-                    if (r != null && r.info != null && (r.resourceName == "SolidFuel" || r.resourceName.IndexOf("Solid", StringComparison.OrdinalIgnoreCase) >= 0)) r.amount *= 0.25;
+                    if (r != null && r.info != null && Keystone.Propellants.What(r.resourceName) == Keystone.Stuff.Solid) r.amount *= 0.25;
                 fuel = Propellant(p);
             }
             // The game's word for what happened, before the part goes: its log has it, and the explosions mod reads it to make
@@ -2535,6 +2614,8 @@ namespace Fragmentation
                 ch.why = "the part it was fixed to going";
                 try { BreakNow(w, ch, false, null); } catch (Exception ex) { Note("could not break " + Name(ch) + " up: " + ex.Message); }
             }
+            // ((0.10.0) the torn end of a tank it carried: a piece of its own)
+            try { Stump.Loose(p); } catch (Exception ex) { Note("could not let a torn end go: " + ex.Message); }
             // (once it is in pieces, it is not drawn whole as well; and the explosions mod, which makes pieces of its own from what a
             // destroyed part draws, makes none of this one)
             long th = Prof.Now;

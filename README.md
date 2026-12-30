@@ -4,7 +4,7 @@ Crafts break apart where they hit.
 
 <picture><source type="image/avif" srcset="src/Fragmentation/img/fragmentation-crash.avif"><img alt="A rocket crashing along the runway" src="src/Fragmentation/img/fragmentation-crash.webp"></picture>
 
-**Download:** [0.9.0](https://github.com/IshiakiZ/ksp-fragmentation/releases/latest) · [0.10.0 pre-release](https://github.com/IshiakiZ/ksp-fragmentation/releases/tag/v0.10.0-pre.1) · [SpaceDock](https://spacedock.info/mod/4682)
+**Download:** [0.10.0 (pre-release)](https://github.com/IshiakiZ/ksp-fragmentation/releases/latest) · [SpaceDock](https://spacedock.info/mod/4682)
 
 | Without my mods | With my mods |
 | --- | --- |

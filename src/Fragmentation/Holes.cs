@@ -535,8 +535,11 @@ namespace Fragmentation
                 room += mass / rho;
                 kg += mass;
                 if (isSolid) solidKg += mass;
-                if (r.resourceName == "Oxidizer" || r.resourceName.IndexOf("Oxygen", StringComparison.OrdinalIgnoreCase) >= 0) ox = true;
-                if (r.resourceName == "MonoPropellant" || r.resourceName.IndexOf("Hydrazine", StringComparison.OrdinalIgnoreCase) >= 0) mono = true;
+                Keystone.Stuff stuff = Keystone.Propellants.What(r.resourceName);
+                if (Keystone.Propellants.IsOxidiser(stuff)) ox = true;
+                // (hydrazine and peroxide are held as the game's monopropellant is, in a blowdown tank; the other fuels that keep
+                // fill a booster's tanks as kerosene does, pumped from them)
+                if (stuff == Keystone.Stuff.Mono || stuff == Keystone.Stuff.Hydrazine || stuff == Keystone.Stuff.Peroxide) mono = true;
             }
             solid = solidKg > 0.5f * kg;
             if (kg > 0f && !solid) pressure = mono ? 15e5f : ox ? 2.5e5f : 1.5e5f;
@@ -559,6 +562,28 @@ namespace Fragmentation
                 case "Water": return 1000f;
                 case "SolidFuel": isSolid = true; return 1800f;
                 case "Ore": isSolid = true; return 1600f;
+            }
+            // Other mods' names, read as Keystone reads them (since 2026-12-23: until then a tank of "CooledLOX" or of the
+            // fuels that keep leaked nothing).
+            switch (Keystone.Propellants.What(name))
+            {
+                case Keystone.Stuff.LiquidFuel: case Keystone.Stuff.SomeFuel: case Keystone.Stuff.Kerosene: return 810f;
+                case Keystone.Stuff.Alcohol: return 790f;
+                case Keystone.Stuff.Oxygen: return 1141f;
+                case Keystone.Stuff.Oxidiser: return 1440f;                 // (nitrogen tetroxide; the nitric acids are as dense)
+                case Keystone.Stuff.Peroxide: return 1450f;
+                case Keystone.Stuff.Nitrous: return 1220f;
+                case Keystone.Stuff.Hydrogen: return 71f;
+                case Keystone.Stuff.Methane: return 423f;
+                case Keystone.Stuff.Ammonia: return 682f;
+                case Keystone.Stuff.Storable: return 880f;
+                case Keystone.Stuff.Hydrazine: case Keystone.Stuff.Mono: return 1004f;
+                case Keystone.Stuff.Kerolox: return 1030f;
+                case Keystone.Stuff.Methalox: return 830f;
+                case Keystone.Stuff.Hydrolox: return 360f;
+                case Keystone.Stuff.Water: return 1000f;
+                case Keystone.Stuff.Solid: isSolid = true; return 1800f;
+                case Keystone.Stuff.Ore: isSolid = true; return 1600f;
                 default: return 0f;
             }
         }

@@ -41,6 +41,11 @@ namespace Fragmentation
             return VolumetricExplosions.Trails.Smoking(trail);
         }
 
+        /// <summary>(0.10.0) Fuel pouring out of a torn tank in flight, not alight, this frame: kilograms a second, half the width of the stream where it leaves
+        /// (metres), and how much of the air the craft holds up (square metres). The explosions mod's Trails.Leaking, its way in's Level 11: an older copy
+        /// has none, and this throws.</summary>
+        public static bool Leaking(int id, Vector3 at, Vector3d going, float kilograms, float wide, float drag) => VolumetricExplosions.Trails.Leaking(id, (Vector3d)at, going, kilograms, wide, drag);
+
         /// <summary>What is in a part goes up, the part itself left standing (the explosions mod's Records.Burst: older throws). The game's explosion is set off by the caller.</summary>
         public static void Burst(Part p, Vector3 at, float impact, bool collision) => VolumetricExplosions.Records.Burst(p, (Vector3d)at, impact, collision);
 

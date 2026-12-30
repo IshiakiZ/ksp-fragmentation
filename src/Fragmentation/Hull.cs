@@ -393,7 +393,7 @@ namespace Fragmentation
             PhysicMaterial surface = null;
             foreach (Collider c in part.GetComponentsInChildren<Collider>(false))
             {
-                if (c == null || !c.enabled || c.isTrigger) continue;
+                if (c == null || !c.enabled || c.isTrigger || c.GetComponent<Stump>() != null) continue;       // (a torn end of the tank beside it is not its own skin)
                 if (surface == null) surface = c.sharedMaterial;
                 c.enabled = false;
                 hidden.Add(c);
@@ -410,6 +410,9 @@ namespace Fragmentation
             Crashes.Own(box, part.GetComponent<Hits>());
             try { if (part.vessel != null) CollisionManager.IgnoreCollidersOnVessel(part.vessel, box); } catch (Exception) { }
         }
+
+        /// <summary>(0.10.0) The part is to go, and waits its turn: what is left of its skin holds nothing up any more.</summary>
+        public void HoldNothing() { if (box != null) box.enabled = false; }
 
         /// <summary>How far it has dug into soft ground, and which way the ground is (the part's axes): the box is that much shallower on that side, so that it sits down in the ground.</summary>
         public void Bite(Vector3 worldDown, float depth)
@@ -624,17 +627,84 @@ namespace Fragmentation
         }
 
         /// <summary>A tear right round the part across a plane (world place and way): the panels the plane passes through are torn off. Returns how many.</summary>
-        public int CutRing(Vector3 worldAt, Vector3 worldWay)
+        // ((0.10.0) or a share of them: the others stay on, each a tooth of the torn edge on the side more of it is on)
+        public int CutRing(Vector3 worldAt, Vector3 worldWay, Torn why = Torn.Blown, float share = 1f)
         {
             Vector3 at = part.transform.InverseTransformPoint(worldAt), way = part.transform.InverseTransformDirection(worldWay).normalized;
             int count = 0;
             for (int ci = 0; ci < gone.Length; ci++)
             {
                 if (gone[ci]) continue;
-                if (Lowest(ci, at, way) < 0f && Highest(ci, at, way) > 0f) { Remove(ci, Torn.Blown); count++; }
+                if (Lowest(ci, at, way) < 0f && Highest(ci, at, way) > 0f && (share >= 1f || Random.value < share)) { Remove(ci, why); count++; }
             }
             return count;
         }
+
+        /// <summary>((0.10.0)) Torn right across, its other end gone with another part (Crashes.Rip): not to be mended.</summary>
+        public bool ripped;
+
+        /// <summary>
+        /// ((0.10.0)) The skin at an end that was wrenched off its neighbour (world: where, the way out of the part there, and the side that was
+        /// pulled apart): of the panels along that edge so many (a share, where it was pulled hardest) are torn off, and others bent out.
+        /// What comes away whole (a bell, a pump) stays. Returns how many went.
+        /// </summary>
+        public int Wrench(Vector3 worldAt, Vector3 worldOut, Vector3 worldPulled, float share)
+        {
+            Vector3 at = part.transform.InverseTransformPoint(worldAt), way = part.transform.InverseTransformDirection(worldOut).normalized, pulled = part.transform.InverseTransformDirection(worldPulled).normalized;
+            float near = 0.35f * plan.edge;
+            int count = 0;
+            var bent = new List<int>();
+            for (int ci = 0; ci < gone.Length; ci++)
+            {
+                HullPlan.Cell c = plan.cells[ci];
+                // (round the rim, not the end itself: what faces out of the end is its dome or its bulkhead)
+                if (gone[ci] || c.whole || Highest(ci, at, way) < -near || Lowest(ci, at, way) > near || Mathf.Abs(Vector3.Dot(c.normal, way)) > 0.7f) continue;
+                Vector3 out_ = c.mid - at;
+                out_ -= way * Vector3.Dot(out_, way);
+                float here = out_.sqrMagnitude > 1e-6f ? 0.5f + 0.5f * Vector3.Dot(out_.normalized, pulled) : 0.5f;     // 1 where it was pulled apart, 0 where it was pressed together
+                if (Random.value < share * here * here) { Remove(ci, Torn.Broken); count++; }
+                else if (Random.value < 0.2f + 0.5f * here) bent.Add(ci);
+            }
+            if (count > 0) foreach (int ci in bent) if (!peels.ContainsKey(ci)) PeelBack(ci, Random.Range(12f, 65f));
+            return count;
+        }
+
+        /// <summary>((0.10.0)) The torn edge at a tear across it bent about: so many (a share) of the panels beside what is gone there, most on the side that was pulled apart.</summary>
+        public void Frayed(Vector3 worldAt, Vector3 worldWay, Vector3 worldPulled, float share)
+        {
+            Vector3 at = part.transform.InverseTransformPoint(worldAt), way = part.transform.InverseTransformDirection(worldWay).normalized, pulled = part.transform.InverseTransformDirection(worldPulled).normalized;
+            float near = 1.2f * plan.edge;
+            for (int ci = 0; ci < gone.Length; ci++)
+            {
+                HullPlan.Cell c = plan.cells[ci];
+                if (gone[ci] || c.whole || peels.ContainsKey(ci) || Mathf.Abs(Vector3.Dot(c.mid - at, way)) > near || !Borders(ci)) continue;
+                Vector3 out_ = c.mid - at;
+                out_ -= way * Vector3.Dot(out_, way);
+                float here = out_.sqrMagnitude > 1e-6f ? 0.5f + 0.5f * Vector3.Dot(out_.normalized, pulled) : 0.5f;
+                if (Random.value < share * (0.4f + here)) PeelBack(ci, Random.Range(10f, 55f));
+            }
+            dirty = true; topology = true;
+        }
+
+        /// <summary>((0.10.0)) The panels still on beyond a plane (world place and way), by their middles.</summary>
+        public List<int> Beyond(Vector3 worldAt, Vector3 worldWay)
+        {
+            Vector3 at = part.transform.InverseTransformPoint(worldAt), way = part.transform.InverseTransformDirection(worldWay).normalized;
+            var beyond = new List<int>();
+            for (int ci = 0; ci < gone.Length; ci++) if (!gone[ci] && Vector3.Dot(plan.cells[ci].mid - at, way) > 0f) beyond.Add(ci);
+            return beyond;
+        }
+
+        /// <summary>((0.10.0)) These panels are off, and nothing is made of them here: whoever took them has them (see Stump). Or, not taken, they come away as one piece.</summary>
+        public void Off(List<int> cells, bool taken)
+        {
+            int before = removed.Count;
+            foreach (int ci in cells) Remove(ci, Torn.Cut);
+            if (taken) removed.RemoveRange(before, removed.Count - before);
+        }
+
+        /// <summary>((0.10.0)) Drawn by this from now on, if it is not yet: what PieceOf cuts its pieces from.</summary>
+        public void Shown() { if (!shown) Show(); }
 
         /// <summary>Whether any of the skin is left within so far of a place (the part's axes): what holds it to a part joined to it there.</summary>
         public bool Holds(Vector3 local, float reach)
