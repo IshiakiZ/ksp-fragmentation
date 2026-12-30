@@ -29,6 +29,10 @@ New in the 0.10.0 pre-release:
 
 <picture><source type="image/avif" srcset="src/Fragmentation/img/fragmentation-snap.avif"><img alt="A booster tearing off in the air, with fuel spraying out" src="src/Fragmentation/img/fragmentation-snap.webp"></picture>
 
+| Boosters snapping off | A full rocket falling back on the pad | A plane crash |
+| --- | --- | --- |
+| <picture><source type="image/avif" srcset="src/Fragmentation/img/fragmentation-snap-close.avif"><img alt="Boosters snapping off" src="src/Fragmentation/img/fragmentation-snap-close.webp"></picture> | <picture><source type="image/avif" srcset="src/Fragmentation/img/fragmentation-pad.avif"><img alt="A full rocket falling back on the pad" src="src/Fragmentation/img/fragmentation-pad.webp"></picture> | <picture><source type="image/avif" srcset="src/Fragmentation/img/fragmentation-plane.avif"><img alt="A plane crash" src="src/Fragmentation/img/fragmentation-plane.webp"></picture> |
+
 *Filmed with the 0.10.0 pre-release. All eight of my mods are on, with Scatterer, EVE and TUFX.*
 
 ## You need
