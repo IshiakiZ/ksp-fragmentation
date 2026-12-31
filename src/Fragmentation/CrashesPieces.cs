@@ -46,12 +46,12 @@ namespace Fragmentation
         // width) squared over its area past BreakSpan, 8 for a strip eight to one, as Stringy's 40 is for its edge. Its edge was
         // the wrong measure where the panels' own edges zigzag along their triangles: a 70 m hull's panels, strips of 8.75 m by
         // 2.3 m whose ends cross its long triangles, read as ribbons four strips side by side (session 464: its biggest piece 90 m2
-        // of the 680 asked). 0: by the edge, as before.
+        // of the 680 asked, 0: by the edge, as before).
         public static float BreakSpan = 8f;
         // ((0.9.0, BreakSkip's) and a piece grows into the panel nearest its first, not into the oldest's neighbour: breadth first by
         // panels is round only where they are square, and a 70 m hull's are four times as long as they are wide, so that its pieces
         // grew four times as far along it as round it (session 465: the biggest a half of the tube 62 m long, the hull seemingly
-        // whole). Nearest first, a piece is round in metres, and one that has gone right round a tube is a length of it. 0: as before.
+        // whole). Nearest first, a piece is round in metres, and one that has gone right round a tube is a length of it (0: as before).
         public static float BreakRound = 1f;
         // ((0.9.0, BitsMost's) 0: the biggest kept to its share by the blow (BreakBiggest0 and 1) and the others made bigger alike, none
         // past the biggest; 1: every piece made bigger alike. Session 466, the 70 m hull a weapon destroyed (q 0.87, the biggest's share
@@ -205,7 +205,7 @@ namespace Fragmentation
         /// An engine's bell, its pump and its mounting each come away whole. A panel made into a piece costs a little time on the game's
         /// thread; past two milliseconds for one part (four for a part going altogether), what more comes off it is bits only, but it always
         /// makes one piece. The metal of every panel that went to bits is folded into the pieces made at the same time, all but a fine
-        /// share (see FineShare and Fold), so that what a part was built of goes on in its wreckage. Returns how many pieces were made.
+        /// share (see FineShare and Fold), so that what a part was built of goes on in its wreckage (returns how many pieces were made).
         /// </summary>
         int Spawn(Wreck w, Hits h, Hull hull, bool all = false)
         {

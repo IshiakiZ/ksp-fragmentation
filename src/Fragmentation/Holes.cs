@@ -34,8 +34,8 @@ namespace Fragmentation
         /// <summary>Of the speed's energy a round gives up in the last RamNear metres of liquid before the far wall, the share that
         /// goes into bulging and tearing that wall.</summary>
         public static float RamShare = 0.25f, RamNear = 0.4f;
-        /// <summary>The skin's metal: yield stress (Pa), the strain it tears at as it is bulged, and its fracture toughness (Pa m^0.5).
-        /// An aluminium alloy, 2219 or 2024.</summary>
+        /// <summary>The skin's metal: yield stress (Pa), the strain it tears at as it is bulged, and its fracture toughness (Pa m^0.5,
+        /// an aluminium alloy, 2219 or 2024).</summary>
         public static float Yield = 3e8f, Strain = 0.2f, Toughness = 3e7f;
         /// <summary>Most holes drawn on one part (more are reckoned, not drawn).</summary>
         public static int MostHoles = 300;
@@ -290,7 +290,7 @@ namespace Fragmentation
 
         /// <summary>(2026-12-18) The pressure (Pa, absolute) a tank's contents reach as a round's cavity takes up so much energy (J) in
         /// them: its ullage's gas squeezed (so much of it, m^3, at p0) and its walls stretched (so many m^3 a pascal): p0 Vu ln(p/p0)
-        /// + C (p^2 - p0^2) / 2 = E. Either alone bounds it.</summary>
+        /// + C (p^2 - p0^2) / 2 = E (Either alone bounds it).</summary>
         internal static float RamPeak(float p0, float energy, float ullage, float compliance)
         {
             if (energy <= 0f || p0 <= 0f) return p0;

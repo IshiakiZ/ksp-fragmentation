@@ -6,7 +6,7 @@ namespace Fragmentation
 {
     /// <summary>The hole a round leaves in a skin (see Hull.Holed): going in, clean (In) or burnt (Burnt: an incendiary round); going
     /// out, its petals bent the way it went (Out), or torn far bigger by the shock in a tank's liquid (Tear); a shell gone off on it
-    /// (Blast). (The same order as Holes' own.)</summary>
+    /// (Blast) (the same order as Holes' own).</summary>
     public enum HoleKind { In, Burnt, Out, Tear, Blast }
 
     /// <summary>
@@ -1353,7 +1353,7 @@ namespace Fragmentation
         }
 
         /// <summary>(on the game's thread, at a drawing) the stretches the worker has cut taken in to be drawn: each in place of
-        /// those it was cut to follow. Whether what is drawn changed.</summary>
+        /// those it was cut to follow (whether what is drawn changed).</summary>
         bool TakeCuts()
         {
             bool changed = false;

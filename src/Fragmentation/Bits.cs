@@ -210,7 +210,7 @@ namespace Fragmentation
             }
         }
 
-        /// <summary>The bits numbered from first to last that are still about: where each is, how fast it goes, whether it is at rest. Returns how many.</summary>
+        /// <summary>The bits numbered from first to last that are still about: where each is, how fast it goes, whether it is at rest (returns how many).</summary>
         internal static int Find(int first, int last, Vector3[] at, Vector3[] v, bool[] down)
         {
             int n = 0;
@@ -825,7 +825,7 @@ namespace Fragmentation
         /// more than AheadNear from there (see Slide). Found above the bit, it is not taken: the bit will run into it
         /// side-on (into a wall or the face of a rise, which bits go through as ever, see the research page), and lifting it up there in
         /// the air would only pop it up sooner. Near where the ground of its throw was found (2 m), that is its ground already, and no
-        /// ray is cast. Looked for once, found or not; not found, its first touch looks as before. Returns its height over its ground.
+        /// ray is cast. Looked for once, found or not; not found, its first touch looks as before (returns its height over its ground).
         /// </summary>
         static float Ahead(ref Bit b, float h, Vector3 gravity, Vector3 sky)
         {

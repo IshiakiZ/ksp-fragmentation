@@ -1,23 +1,24 @@
 Fragmentation @VERSION@
 for Kerbal Space Program 1.12.x
 
-Crafts break apart where they hit.
+Makes your crafts actually break apart where they hit.
 
 INSTALL
   1. Get Keystone, which it needs: https://github.com/IshiakiZ/ksp-keystone/releases/latest
   2. Copy the Fragmentation folder into your KSP's GameData folder, next to Keystone.
-  To remove it, delete that folder.
+  If you want to remove it, just delete that folder.
 
-  For the fire, the smoke and the leaking fuel, get Volumetric Explosions too:
+  If you want the fire, the smoke and the leaking fuel, get Volumetric Explosions too:
   https://github.com/IshiakiZ/ksp-volumetric-explosions/releases/latest
 
 SETTINGS
   Press Alt-K (Option-K on a Mac) and open Fragmentation.
 
-Near the ground, other mods may show a huge crash tolerance on your parts. That's normal: this mod
-decides what a hit does.
-Tested on one PC: Windows 11, RTX 4080 Super.
+Near the ground, other mods might show a huge crash tolerance on your parts, and that's because this
+mod decides what a hit does.
+I can only test on one PC (Windows 11 with an RTX 4080 Super), so tell me how it runs on yours.
 
-Feedback: press Feedback on the mod's page in Keystone, or open an issue on the page below.
+If you want to send feedback, press Feedback on the mod's page in Keystone or open an issue on
+the page below.
 
 More: https://github.com/IshiakiZ/ksp-fragmentation

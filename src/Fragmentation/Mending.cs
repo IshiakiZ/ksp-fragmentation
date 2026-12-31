@@ -111,7 +111,7 @@ namespace Fragmentation
 
         /// <summary>
         /// The button on a hurt part's menu, put there if it is not (and taken off where mending is switched off), and what it says
-        /// brought up to date while a kerbal is out: it is for a kerbal on EVA, and no one else sees it. From Hull.Update, twice a second.
+        /// brought up to date while a kerbal is out: it is for a kerbal on EVA, and no one else sees it (from Hull.Update, twice a second).
         /// </summary>
         internal static void Offer(Hull hull)
         {

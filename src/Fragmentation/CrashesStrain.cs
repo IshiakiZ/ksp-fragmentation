@@ -317,7 +317,7 @@ namespace Fragmentation
             }
         }
 
-        /// <summary>The skin of one of the two parts at a joint that let go, torn and bent where it was pulled apart. Returns how much went, m².</summary>
+        /// <summary>The skin of one of the two parts at a joint that let go, torn and bent where it was pulled apart (returns how much went, m²).</summary>
         float Wrenched(Part p, Vector3 at, Vector3 outOf, Vector3 pulled, float now)
         {
             try

@@ -61,7 +61,7 @@ namespace Fragmentation
 
         /// <summary>
         /// Gather a part's skin. What is not solid is left out: anything drawn see-through (glows, plumes, the flames of
-        /// other mods), shrouds already cast off, anything switched off or hidden. False where nothing could be read.
+        /// other mods), shrouds already cast off, anything switched off or hidden (false where nothing could be read).
         /// </summary>
         public static bool Gather(Part part, Skin s, int most)
         {

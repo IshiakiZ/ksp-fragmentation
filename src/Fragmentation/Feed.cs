@@ -34,7 +34,7 @@ namespace Fragmentation
         /// <summary>A piece of wreckage moving through the air, which the air goes round and is pushed aside by (the explosions mod's Movers, added to it with this mod: an older copy has none, and this throws).</summary>
         public static void Moving(Vector3 at, Vector3d going, float radius) => VolumetricExplosions.Movers.Moving((Vector3d)at, going, radius);
 
-        /// <summary>The smoke (or flame and smoke) a small thing leaves as it goes, laid into the patch of air it is in, if any (the explosions mod's Trails, added to it with this mod: an older copy has none, and this throws). True if last frame's was taken.</summary>
+        /// <summary>The smoke (or flame and smoke) a small thing leaves as it goes, laid into the patch of air it is in, if any (the explosions mod's Trails, added to it with this mod: an older copy has none, and this throws, true if last frame's was taken).</summary>
         public static bool Trail(int id, Vector3 at, Vector3d going, float size, float smoke, float fire, float shade, float warm, int tint, float lasts)
         {
             var trail = new VolumetricExplosions.Trail { id = id, at = (Vector3d)at, going = going, size = size, smoke = smoke, fire = fire, shade = shade, warm = warm, tint = tint, lasts = lasts };

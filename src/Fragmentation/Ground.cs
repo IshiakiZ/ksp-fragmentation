@@ -12,7 +12,7 @@ namespace Fragmentation
         /// <summary>
         /// What is drawn where a ray met a collider: the name of the material of the triangle it met, where the collider is a mesh that
         /// is also drawn (the space centre's runway, aprons and lawns are such meshes), or of the material drawn by the collider's own
-        /// object. Empty where nothing could be read.
+        /// object (empty where nothing could be read).
         /// </summary>
         public static string Surface(RaycastHit hit)
         {

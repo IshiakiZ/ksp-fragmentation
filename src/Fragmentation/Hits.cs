@@ -63,6 +63,12 @@ namespace Fragmentation
         public bool ground, paved, punched; // on the ground or a building; on paving; through it (the game's own guard against going through the ground put it back)
         public bool struck;                 // a blow was worked out for it in this step (see Crashes.Blow: its grip is reckoned there, not again in the slide)
         public Part other;                  // a part of another craft it ran into
+        // (0.10.2) the contact it ran into hardest: how fast, where and against what face. One that stands up (a mast, a wall) is reckoned by this one and not by the mean of them all: a wing with a lamp
+        // post on both sides of its edge had a mean that said it went into it at 16 m/s when it did at 148
+        public float hard;
+        public Vector3 hardPoint, hardNormal;
+        /// <summary>Whether what it ran into hardest stands in its way, and isn't the ground under it.</summary>
+        public bool Rams(Vector3 up) => ground && hard > 3f && Vector3.Dot(hardNormal, up) < 0.5f;
         public Vector3 otherVelocity;
 
         // ---- how it was moving going into that step (set by Crashes at the end of each step)
@@ -97,7 +103,7 @@ namespace Fragmentation
 
         public void Clear()
         {
-            touches = 0; point = normal = Vector3.zero; slide = into = pushed = 0f;
+            touches = 0; point = normal = Vector3.zero; slide = into = pushed = hard = 0f;
             fresh = ground = paved = punched = struck = false; other = null;
         }
 
@@ -202,9 +208,10 @@ namespace Fragmentation
             Vector3 up = part.vessel != null ? (Vector3)part.vessel.upAxis : Vector3.up;
             bool stands = ground && Stands(up);
             float each = c.impulse.magnitude / n;
-            bool paved = ground && Crashes.Paved(them);
+            // (0.10.2: something that stands on the ground, another mod's lights for one, is as hard as paving is)
+            bool thing = ground && Crashes.Thing(them), paved = ground && (thing || Crashes.Paved(them));
             // (the space centre's lawns are tagged as its tarmac is: told apart by what is drawn there, looked up a dozen times a second)
-            if (paved && Crashes.TellLawn)
+            if (paved && !thing && Crashes.TellLawn)
             {
                 if (Time.fixedTime - lawnAt > 0.08f)
                 {
@@ -226,6 +233,7 @@ namespace Fragmentation
                 h.touches++;
                 h.point += cp.point;
                 h.normal += normal;
+                if (Mathf.Abs(along) > h.hard) { h.hard = Mathf.Abs(along); h.hardPoint = cp.point; h.hardNormal = normal; }
                 h.into = Mathf.Max(h.into, Mathf.Abs(along));
                 h.slide = Mathf.Max(h.slide, (rel - normal * along).magnitude);
                 h.pushed += each;

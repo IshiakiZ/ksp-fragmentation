@@ -396,6 +396,21 @@ namespace Fragmentation
         public static readonly List<string> Surfaces = new List<string>();
 #endif
 
+        static readonly Dictionary<Collider, bool> things = new Dictionary<Collider, bool>();
+        /// <summary>
+        /// (0.10.2) Whether a collider of the ground's layer is something that stands on it, and neither the land itself (whose pieces each carry a PQ) nor the space center's own ground: a light, a
+        /// building or a rock of another mod's. A plane that ran into a runway's lights left a furrow down the side of them (a player, 2026-12-30).
+        /// </summary>
+        public static bool Thing(Collider c)
+        {
+            if (c == null) return false;
+            if (things.TryGetValue(c, out bool thing)) return thing;
+            thing = !Paved(c) && c.GetComponentInParent<PQ>() == null;
+            if (things.Count > 2000) things.Clear();
+            things[c] = thing;
+            return thing;
+        }
+
         static bool Eligible(Vessel v)
         {
             if (v == null || !v.loaded || v.packed || v.state == Vessel.State.DEAD || v.isEVA || v.rootPart == null || v.parts == null || v.parts.Count == 0) return false;
@@ -655,6 +670,10 @@ namespace Fragmentation
             h.touches++;
             h.point += hit.point;
             h.normal += normal;
+            // (and what it went through, by its own face: a mast is as good a thing to run into as the ground)
+            float went = h.lastKnown ? Mathf.Abs(Vector3.Dot(h.lastVelocity + (Vector3)Krakensbane.GetFrameVelocity(), hit.normal)) : 0f;
+            if (went > h.hard) { h.hard = went; h.hardPoint = hit.point; h.hardNormal = hit.normal; }
+            if (hit.collider != null && Thing(hit.collider)) h.paved = true;
             h.fresh = true;
             h.ground = true;
             h.punched = true;
@@ -786,7 +805,8 @@ namespace Fragmentation
         // splits into, every mod hearing of them). Now what can wait (parts going, parts let go, the pieces of what was torn off,
         // what is left over of a blow) shares one budget a frame: past it, the rest waits for the next frame. And at least one of
         // each kind a frame, however busy the frame, so that nothing waits long: a dozen parts going at once go over a few frames.)
-        const float FrameBudgetMs = 8f;
+        // (0.10.2: and a quarter of the frame's time in a game that runs slowly. By eight milliseconds alone a rocket that hit the ground at 168 m/s on a laptop had its tanks wait for their turn for a second)
+        float FrameBudgetMs => Mathf.Clamp(250f * slowFrames, 8f, 30f);
         int budgetFrame = -1;
         long frameSpent;
         bool didBreak, didSever, didSpawn, didLater, didGoUp;
@@ -920,7 +940,7 @@ namespace Fragmentation
                 foreach (Hits h in touching)
                 {
                     if (!h.ground) continue;
-                    Vector3 c = h.point / h.touches, n = (h.normal / h.touches).normalized;
+                    Touch(h, (Vector3)v.upAxis, h.lastVelocity + frame, out Vector3 c, out Vector3 n, out bool _);
                     Vector3 before = h.lastKnown ? h.lastVelocity + Vector3.Cross(h.lastSpin, c - h.lastCentre) + g * dt : b.At(c);
                     float into = -Vector3.Dot(before + frame, n);
                     if (into > Floor(h)) strikes++;
@@ -988,7 +1008,7 @@ namespace Fragmentation
                 }
                 foreach (Hits h in touching)
                 {
-                    Vector3 c = h.point / h.touches, n = (h.normal / h.touches).normalized;
+                    Touch(h, (Vector3)v.upAxis, h.lastVelocity + frame, out Vector3 c, out Vector3 n, out bool _);
                     if (n.sqrMagnitude < 0.5f) continue;
                     if (h.ground)
                     {
@@ -1054,21 +1074,32 @@ namespace Fragmentation
             }
         }
 
-        /// <summary>(0.10.0) Whether every part that touches the ground in this step is crushed right through by its blow there (see Step): one that is not, or only rests there, holds the craft up.</summary>
+        /// <summary>(0.10.2) Where a part touches and against what face: the mean of its contacts, or, where something stands in its way, the one it ran into hardest, its face turned against the way the part was going.</summary>
+        static void Touch(Hits h, Vector3 up, Vector3 going, out Vector3 c, out Vector3 n, out bool rams)
+        {
+            rams = h.Rams(up);
+            if (rams) { c = h.hardPoint; n = Vector3.Dot(h.hardNormal, going) > 0f ? -h.hardNormal : h.hardNormal; }
+            else { c = h.point / h.touches; n = (h.normal / h.touches).normalized; }
+        }
+
+        /// <summary>(0.10.0) Whether every part that touches the ground in this step is crushed right through by its blow there (see Step): one that is not, or only rests there, holds the craft up.
+        /// (0.10.2) A mast or a wall that crushes a part doesn't hold the craft back, whatever else touches: that part can't push harder than it takes to crush it. As the physics has it, one bent
+        /// wing stopped a plane of 28 tonnes from 155 m/s within 15 m, with 39 of its 42 parts still on (a player, 2026-12-30).</summary>
         bool Crushed(Wreck w, Body b, Vector3 frame, Vector3 fall)
         {
-            bool any = false;
+            bool any = false, held = false, rammed = false;
+            Vector3 up = w.vessel != null ? (Vector3)w.vessel.upAxis : Vector3.up;
             foreach (Hits h in touching)
             {
                 if (!h.ground) continue;
-                Vector3 c = h.point / h.touches, n = (h.normal / h.touches).normalized;
+                Touch(h, up, h.lastVelocity + frame, out Vector3 c, out Vector3 n, out bool rams);
                 if (n.sqrMagnitude < 0.5f) continue;
-                if (!h.lastKnown) return false;
+                if (!h.lastKnown) { held = true; continue; }
                 float into = -Vector3.Dot(h.lastVelocity + Vector3.Cross(h.lastSpin, c - h.lastCentre) + fall + frame, n), t = h.Tolerance;
-                if (into <= t || energyScale * 0.5f * b.MassAlong(c, n) * (into * into - t * t) <= Capacity(h, n) * Mathf.Max(0f, 1f - h.crushed)) return false;
-                any = true;
+                if (into <= t || energyScale * 0.5f * b.MassAlong(c, n) * (into * into - t * t) <= Capacity(h, n) * Mathf.Max(0f, 1f - h.crushed)) { held = true; continue; }
+                any = true; rammed |= rams;
             }
-            return any;
+            return rammed || any && !held;
         }
 
         /// <summary>
@@ -1437,7 +1468,7 @@ namespace Fragmentation
             Ground.Feel struck = h.paved ? Ground.Soft : FeelFor(w, c, now);
             Prof.Add(Prof.Feel, tf);
             tf = Prof.Now;
-            if (!h.paved && struck.Kind != Ground.Kind.Rock && into > 8f) Marks.Crater(c, n, energy, u, h);
+            if (!h.paved && struck.Kind != Ground.Kind.Rock && into > 8f && Vector3.Dot(n, w.vessel != null ? (Vector3)w.vessel.upAxis : n) > 0.3f) Marks.Crater(c, n, energy, u, h);
             Prof.Add(Prof.Crater, tf);
             tf = Prof.Now;
             if (into > 9f && energy > 0.05f * cap) Thud(w, h, c, into, now);
@@ -1556,9 +1587,11 @@ namespace Fragmentation
             Body b = w.body;
             Vector3 c = Vector3.zero, n = Vector3.zero;
             int count = 0, paved = 0;
+            Vector3 above = w.vessel != null ? (Vector3)w.vessel.upAxis : Vector3.up;
             foreach (Hits h in touching)
             {
-                if (!h.ground) continue;
+                // (0.10.2: what it runs into isn't what it slides on)
+                if (!h.ground || h.Rams(above)) continue;
                 c += h.point / h.touches;
                 n += (h.normal / h.touches).normalized;
                 count++;
@@ -1610,7 +1643,7 @@ namespace Fragmentation
             // round as it slides is slowed in its turning as well, and one end dragging harder than the other turns it.
             foreach (Hits h in touching)
             {
-                if (!h.ground) continue;
+                if (!h.ground || h.Rams(above)) continue;
                 Vector3 at = h.point / h.touches, normal = (h.normal / h.touches).normalized;
                 Vector3 there = b.At(at) + frame;
                 Vector3 along = there - normal * Vector3.Dot(there, normal);
@@ -2511,8 +2544,8 @@ namespace Fragmentation
             }
         }
 
-        struct Doomed { public Wreck w; public Hits h; public bool blown; public Part other; }
-        readonly Queue<Doomed> doomed = new Queue<Doomed>();
+        struct Doomed { public Wreck w; public Hits h; public bool blown, burns; public Part other; public CelestialBody body; public double lat, lon, alt; public Quaternion turned; }
+        readonly List<Doomed> doomed = new List<Doomed>();
 
         /// <summary>A part is to go altogether. It does at the end of this step, or (when many go at once, as when a craft comes straight down) in one of the next few.</summary>
         void Break(Wreck w, Hits h, bool blown)
@@ -2521,20 +2554,68 @@ namespace Fragmentation
             h.doomed = true;
             // ((0.10.0) and while it waits its turn it holds nothing up)
             if (GoesOn && h.part != null) try { foreach (Collider c in h.part.GetPartColliders()) if (c != null) c.enabled = false; if (h.hull != null) h.hull.HoldNothing(); if (h.part.collisionEnhancer != null) h.part.collisionEnhancer.enabled = false; } catch (Exception) { }
-            doomed.Enqueue(new Doomed { w = w, h = h, blown = blown, other = h.other });
+            // ((0.10.2) and it breaks up where it was struck, however far it has gone on by the time its turn comes: see BreakThere)
+            var d = new Doomed { w = w, h = h, blown = blown, other = h.other };
+            Part p = h.part;
+            if (p != null && p.vessel != null && p.vessel.mainBody != null)
+            {
+                d.body = p.vessel.mainBody;
+                Vector3d at = p.transform.position;
+                d.lat = d.body.GetLatitude(at); d.lon = d.body.GetLongitude(at); d.alt = d.body.GetAltitude(at);
+                d.turned = p.transform.rotation;
+                d.burns = Propellant(p) > 20.0;
+            }
+            doomed.Add(d);
         }
 
         void BreakSome()
         {
             long began = System.Diagnostics.Stopwatch.GetTimestamp();
-            while (doomed.Count > 0 && (!(didBreak || didSever) || !Spent()))
+            for (int burst = 0; doomed.Count > 0;)
             {
-                Doomed d = doomed.Dequeue();
-                try { BreakNow(d.w, d.h, d.blown, d.other); }
+                // (0.10.2: what is full of propellant goes first, and two of those a frame at the least)
+                int k = doomed.FindIndex(x => x.burns);
+                bool burns = k >= 0;
+                if ((didBreak || didSever) && Spent() && !(burns && burst < 2)) break;
+                Doomed d = doomed[Mathf.Max(0, k)];
+                doomed.RemoveAt(Mathf.Max(0, k));
+                if (burns) burst++;
+                try { BreakThere(d); }
                 catch (Exception ex) { Note("could not break a part up: " + ex.Message); }
                 didBreak = true;
             }
             BreakTicks += System.Diagnostics.Stopwatch.GetTimestamp() - began;
+        }
+
+        /// <summary>
+        /// (0.10.2) A part whose turn has come breaks up where it was struck. While it waits it holds nothing up, so it goes on through the ground as fast as the craft came down: a rocket that hit at
+        /// 168 m/s in a game at 17 frames a second blew up as much as a hundred meters further along, some of it 16 m under the ground ("it made the actual impact itself happen many yards away",
+        /// a player, 2026-12-30). It is put back for as long as its breaking up takes and no longer, so that what still holds on to it isn't pulled along.
+        /// </summary>
+        void BreakThere(Doomed d)
+        {
+            Part p = d.h != null ? d.h.part : null;
+            if (d.body == null || p == null || p.State == PartStates.DEAD) { BreakNow(d.w, d.h, d.blown, d.other); return; }
+            Transform t = p.transform;
+            Rigidbody rb = p.rb;
+            Vector3 was = t.position, there = d.body.GetWorldSurfacePosition(d.lat, d.lon, d.alt);
+            Quaternion turned = t.rotation;
+            // (it doesn't turn meanwhile: what the game lets go of as the part goes gets its speed from the part's turning and how far it is from it, and that far it was thrown at over 600 m/s)
+            Vector3 spin = rb != null ? rb.angularVelocity : Vector3.zero;
+            float off = (there - was).magnitude;
+            if (!(off > 0.3f && off < 2000f)) { BreakNow(d.w, d.h, d.blown, d.other); return; }
+            Note(Name(d.h) + " breaks up where it was struck, " + off.ToString("F0") + " m back from where it has got to");
+            try
+            {
+                t.position = there; t.rotation = d.turned;
+                if (rb != null) { rb.position = there; rb.rotation = d.turned; rb.angularVelocity = Vector3.zero; }
+                BreakNow(d.w, d.h, d.blown, d.other);
+            }
+            finally
+            {
+                if (t != null) { t.position = was; t.rotation = turned; }
+                if (rb != null) { rb.position = was; rb.rotation = turned; rb.angularVelocity = spin; }
+            }
         }
 
         /// <summary>A part goes altogether: what is left of its skin in pieces, and its explosion if it carried something that burns.</summary>
@@ -2789,7 +2870,7 @@ namespace Fragmentation
         /// <summary>
         /// (0.9.0, Struck) Every craft near enough to be flown has its parts cut into panels ahead, a kind of part at a time, and some
         /// pieces made ready: a weapon or heat may destroy any part of any of them at any time, and one not cut by then broke up the old
-        /// way, slower and whole (session 440: all of BD Armory's kills but the first flight's craft's). Looked at once a second.
+        /// way, slower and whole (session 440: all of BD Armory's kills but the first flight's craft's, looked at once a second).
         /// </summary>
         void WarmLoaded()
         {
@@ -2807,7 +2888,7 @@ namespace Fragmentation
         /// <summary>
         /// (0.9.0, Struck) A part a weapon or heat destroyed, shredded: thrown out as bits alone (shreds of its skin, paint and bolts), no
         /// pieces. For the parts destroyed past Struck's time in a frame, the time a piece takes (a mesh of its own and a body) being
-        /// the dear part of breaking. Returns how many bits.
+        /// the dear part of breaking (returns how many bits).
         /// </summary>
         int Shred(Part p, Hits h, float violence, bool hot, bool burns)
         {

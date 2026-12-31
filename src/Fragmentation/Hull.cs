@@ -626,7 +626,7 @@ namespace Fragmentation
             return loose;
         }
 
-        /// <summary>A tear right round the part across a plane (world place and way): the panels the plane passes through are torn off. Returns how many.</summary>
+        /// <summary>A tear right round the part across a plane (world place and way): the panels the plane passes through are torn off (returns how many).</summary>
         // ((0.10.0) or a share of them: the others stay on, each a tooth of the torn edge on the side more of it is on)
         public int CutRing(Vector3 worldAt, Vector3 worldWay, Torn why = Torn.Blown, float share = 1f)
         {
@@ -646,7 +646,7 @@ namespace Fragmentation
         /// <summary>
         /// ((0.10.0)) The skin at an end that was wrenched off its neighbour (world: where, the way out of the part there, and the side that was
         /// pulled apart): of the panels along that edge so many (a share, where it was pulled hardest) are torn off, and others bent out.
-        /// What comes away whole (a bell, a pump) stays. Returns how many went.
+        /// What comes away whole (a bell, a pump) stays (returns how many went).
         /// </summary>
         public int Wrench(Vector3 worldAt, Vector3 worldOut, Vector3 worldPulled, float share)
         {
@@ -1674,7 +1674,7 @@ namespace Fragmentation
         /// kits than the whole of it takes (see Mending). Each crush and dent pushed back out by that share, each flap bent back down by
         /// it, the ground's plane let down by it; of the panels torn off, that share put back on, clean: first those the crushes as
         /// they now are would not tear off again, then those with the most skin round them (a hole is closed from its edges in); and
-        /// of the blackened panels, about that share cleaned. All of it undone: Mend.
+        /// of the blackened panels, about that share cleaned (all of it undone: Mend).
         /// </summary>
         public void MendShare(float share)
         {

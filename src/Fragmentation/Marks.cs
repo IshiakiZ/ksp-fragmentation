@@ -736,7 +736,7 @@ namespace Fragmentation
         }
 
         /// <summary>(development build) The newest scar on soil as laid: for every other point along it but its ends, the places in the
-        /// world of its thirteen columns across (across), for reading it on the screen (Tests.Calibrate). False where there is none.</summary>
+        /// world of its thirteen columns across (across), for reading it on the screen (Tests.Calibrate, false where there is none).</summary>
         public static bool ScarRows(List<Vector3[]> rows)
         {
             rows.Clear();

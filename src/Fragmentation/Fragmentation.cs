@@ -4,7 +4,7 @@ using UnityEngine;
 
 #if !DEV
 [assembly: KSPAssembly("Fragmentation", 0, 2)]
-[assembly: KSPAssemblyDependency("Keystone", 0, 11)]
+[assembly: KSPAssemblyDependency("Keystone", 0, 14)]
 #endif
 
 namespace Fragmentation
@@ -32,7 +32,7 @@ namespace Fragmentation
     /// </summary>
     public static class Frag
     {
-        public const string Version = "0.10.1";
+        public const string Version = "0.10.2";
 
         public static Mod Page;
         public static Toggle On, Fires, Heard, Spills, FarWrecks, Cabins, Struck, Holes, Stops, Mends, Stiff, Snaps;

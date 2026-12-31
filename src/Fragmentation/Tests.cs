@@ -116,7 +116,7 @@ namespace Fragmentation
 
         /// <summary>
         /// Set the craft being flown drifting into the nearest other craft: "speed=6 miss=2 from=40" (metres a second
-        /// towards it, metres to one side of its middle that it is aimed at, metres away it starts). Both must be loaded.
+        /// towards it, metres to one side of its middle that it is aimed at, metres away it starts, both must be loaded).
         /// </summary>
         public static string Graze(string words)
         {
@@ -230,7 +230,7 @@ namespace Fragmentation
 
         /// <summary>
         /// Change the figures crashes are worked out by: "restitution=0.1 toughness=2 bite=0.4 friction=0.5 plough=0.2 catch=0.2 wearpaved=0.5".
-        /// "reset": every one as this build has it (whatever was tried since it was swapped in). Not settings: nothing is written.
+        /// "reset": every one as this build has it (whatever was tried since it was swapped in, not settings: nothing is written).
         /// </summary>
         public static string Set(string words)
         {
@@ -469,7 +469,7 @@ namespace Fragmentation
 
         public static string Layers() => Fragmentation.Layers.Table();
 
-        /// <summary>"off": the mod stands aside (crashes as the game has them, for comparing); "on": back. Not a setting: nothing is written.</summary>
+        /// <summary>"off": the mod stands aside (crashes as the game has them, for comparing); "on": back (not a setting: nothing is written).</summary>
         public static string Switch(string words)
         {
             Crashes.TestOff = (words ?? "").Trim().ToLowerInvariant() == "off";
@@ -1260,7 +1260,7 @@ namespace Fragmentation
 
         /// <summary>
         /// So many EVA repair kits ("n=4") put in the inventory of the kerbal on EVA being flown, in stacks of up to four in its empty
-        /// slots; "n=0" takes all it carries away. Says what it then carries.
+        /// slots; "n=0" takes all it carries away (says what it then carries).
         /// </summary>
         public static string Kits(string words)
         {
@@ -1796,7 +1796,7 @@ namespace Fragmentation
         /// earth is, for setting how the terrain's colours look drawn: "east=6 size=3 gain= step=0.15 sat=" lays, west to east, the top as
         /// set by hand, then the terrain's own colour under each patch as seen at gain less step, gain, and gain and step (saturation sat;
         /// gain and saturation the world's own unless said: Ground.SeenOn). The patch that cannot be told from the ground round it is
-        /// right. "clear": every patch taken up. (Calibrate measures it on the screen.)
+        /// right. "clear": every patch taken up (Calibrate measures it on the screen).
         /// </summary>
         public static string Swatch(string words)
         {
