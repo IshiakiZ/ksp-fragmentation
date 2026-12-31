@@ -18,8 +18,10 @@ namespace Fragmentation
         int look;
         float began;
 
-        void Start() { began = Time.realtimeSinceStartup; DestructibleBuilding.OnLoaded.Add(One); }
-        void OnDestroy() { DestructibleBuilding.OnLoaded.Remove(One); }
+        void Start() { began = Time.realtimeSinceStartup; DestructibleBuilding.OnLoaded.Add(Loaded); }
+        void OnDestroy() { DestructibleBuilding.OnLoaded.Remove(Loaded); }
+        // (the game's events want a method of an object: with a static one 0.10.3 wrote an error to the log at the start of every flight)
+        void Loaded(DestructibleBuilding b) { One(b); }
         void Update()
         {
             if (look >= looks.Length || Time.realtimeSinceStartup - began < looks[look]) return;
