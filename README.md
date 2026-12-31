@@ -4,7 +4,7 @@ Makes your crafts actually break apart where they hit.
 
 <picture><source type="image/avif" srcset="src/Fragmentation/img/fragmentation-crash.avif"><img alt="A rocket crashing along the runway" src="src/Fragmentation/img/fragmentation-crash.webp"></picture>
 
-**Download:** [0.10.2 (pre-release)](https://github.com/IshiakiZ/ksp-fragmentation/releases/latest) · [SpaceDock](https://spacedock.info/mod/4682)
+**Download:** [0.10.3 (pre-release)](https://github.com/IshiakiZ/ksp-fragmentation/releases/latest) · [SpaceDock](https://spacedock.info/mod/4682)
 
 | Without my mods | With my mods |
 | --- | --- |
@@ -27,6 +27,7 @@ New in the 0.10 pre-releases:
 * Torn tanks spray fuel until they're empty, and it might catch fire
 * If a full rocket falls back on the pad, it crumples from its engines up
 * If you hit a runway light or a wall at speed, your craft breaks apart on it
+* The runway and the launch pad stay whole when you crash on them
 
 <picture><source type="image/avif" srcset="src/Fragmentation/img/fragmentation-snap.avif"><img alt="A booster tearing off in the air, with fuel spraying out" src="src/Fragmentation/img/fragmentation-snap.webp"></picture>
 
