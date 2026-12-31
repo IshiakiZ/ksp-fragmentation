@@ -93,6 +93,7 @@ namespace Fragmentation
                 if (side.sqrMagnitude < 0.04f) side = Vector3.ProjectOnPlane(p.transform.right, up);
                 Vector3 along = Vector3.Dot(way, up) < 0f ? (side.normalized * 0.75f + up * 0.6f).normalized : (way + up * 0.35f).normalized;
                 // ((0.10.0) torn open in flight and not alight: a white mist streaming out behind it, as wide as its wake)
+                RunsBack(leak, p, going, Time.time);
                 if (leak.aloft && !leak.lit && Leaking((int)p.flightID * 7 + 3, at, going, leak.flow * 1000f, leak.wide, v)) continue;
                 if (leak.lit && v == chosen)
                 {

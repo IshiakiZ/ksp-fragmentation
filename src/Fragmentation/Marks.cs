@@ -252,6 +252,39 @@ namespace Fragmentation
             if (r0 > st.drawn * 1.1f + 0.05f) LayStain(st, r0);
         }
 
+        /// <summary>(0.11.0) The puddles alight, one at a time: where, which way is up, how wide (false past the last).</summary>
+        public static bool Alight(int k, out Vector3 at, out Vector3 up, out float radius)
+        {
+            at = up = Vector3.zero; radius = 0f;
+            if (root == null) return false;
+            foreach (Stain st in stains)
+            {
+                if (!st.lit || st.kg - st.burnt <= 0.5f || k-- > 0) continue;
+                at = root.transform.TransformPoint(st.at); up = root.transform.TransformDirection(st.up); radius = st.drawn;
+                return true;
+            }
+            return false;
+        }
+        /// <summary>(0.11.0) Whether the puddle a leak runs into burns, and how wide it is.</summary>
+        public static bool LitUnder(object key, out float radius)
+        {
+            radius = 0f;
+            foreach (Stain st in stains) if (st.lit && ReferenceEquals(st.key, key) && st.kg - st.burnt > 0.5f) { radius = st.drawn; return true; }
+            return false;
+        }
+        /// <summary>(0.11.0) Whether there is a puddle that does not burn.</summary>
+        public static bool AnyUnlit() { foreach (Stain st in stains) if (!st.lit && st.kg - st.burnt > 0.5f) return true; return false; }
+        /// <summary>(0.11.0) The puddles a flame reaches catch.</summary>
+        public static void Catch(System.Func<Vector3, float, bool> reached)
+        {
+            if (root == null) return;
+            foreach (Stain st in stains)
+                if (!st.lit && st.kg - st.burnt > 0.5f && reached(root.transform.TransformPoint(st.at) + root.transform.TransformDirection(st.up) * 0.2f, st.drawn))
+                {
+                    st.lit = true; Crashes.Note("a puddle of " + (st.kg - st.burnt).ToString("F0") + " kg is lit by a flame");
+                }
+        }
+
         /// <summary>How wide a stain has spread, by what was spilt (a film 3 mm deep on paving; soaking into soil, as if 8 mm), at most 14 m.</summary>
         static float StainRadius(Stain st) => Mathf.Min(14f, Mathf.Sqrt(st.kg / 800f / (st.paved ? 0.003f : 0.008f) / Mathf.PI));
 

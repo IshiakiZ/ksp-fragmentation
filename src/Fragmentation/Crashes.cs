@@ -56,6 +56,9 @@ namespace Fragmentation
         public bool aloft;
         public float empties = 2.5f;         // seconds for all but a third of it to run out
         public float wide = 0.2f;            // half the width of what comes out, metres
+        // ---- (0.11.0) what a flame lights somewhere along it (see CatchAlong): when the fire is back at the hole (0: not lit, under 0: never), since when it runs, how old what it lit there was, and when last looked for
+        public float back, from, at, looked;
+        public bool told;
     }
 
     /// <summary>(0.10.0) What was in the end of a tank that went with the part beside it (see Stump): it pours out of that end, or what is left of it does.</summary>
@@ -2274,10 +2277,12 @@ namespace Fragmentation
             // in 2008 tore a tank open and nothing caught), a fast one throws it out as a mist through hot, torn metal, and that nearly always
             // catches (see CatchBase). Where there is no oxygen to burn in, only a tank with its own oxidiser burns, and then it does: fuel and
             // oxidiser sprayed together off torn metal.
-            leak.lit = oxygen ? Random.value < (BurstByPropellant ? Catch(h.hardest) : 0.75f) : oxidiser;
+            // ((0.11.0) how often is the player's, too: "Fire chance")
+            float often = Frag.Times(Frag.Burning);
+            leak.lit = oxygen ? Random.value < (BurstByPropellant ? Catch(h.hardest) : 0.75f) * often : oxidiser && Random.value < often;
             // Crushed right through, a full tank does not leak for a moment: it bursts, and what comes out catches at once, as at the Boeing 720's
             // tenth of a second (a rocket driven straight into the ground goes up as it hits).
-            if (h.crushed >= 1f && (oxygen || oxidiser)) { leak.lit = oxygen ? Random.value < 0.95f : true; leak.until = now + Random.Range(0.03f, 0.12f); }
+            if (h.crushed >= 1f && (oxygen || oxidiser)) { leak.lit = Random.value < (oxygen ? 0.95f : 1f) * often; leak.until = now + Random.Range(0.03f, 0.12f); }
             // Fuel and oxidiser that light each other (see Hypergolic) catch the moment they meet, in air or not, a hundredth of a second or
             // so after the tank splits: there is no leaking first.
             bool hypergolic = BurstByPropellant && Hypergolic(p);
@@ -2338,6 +2343,7 @@ namespace Fragmentation
 
         void Leaks(float dt, float now)
         {
+            PuddlesCatch(now);
             int wentUp = 0;
             for (int n = pourings.Count - 1; n >= 0; n--)
             {
@@ -2366,6 +2372,7 @@ namespace Fragmentation
                         if (Pools(r)) liquid += out_ * r.info.density;
                     }
                 leak.flow = (float)(lost / Math.Max(dt, 1e-4f));
+                CatchAlong(leak, p, now);
                 // ((0.10.0) what streams out of a tank torn open in flight catches from another that goes up beside it, if it can burn there)
                 if (leak.aloft && !leak.lit && bursts.Count > 0 && now - leak.began > 0.04f && (Breathes(p) || Oxidiser(p) > 1.0) && Propellant(p) > 5.0
                     && Beside(p.transform.TransformPoint(leak.local), now))

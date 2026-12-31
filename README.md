@@ -4,7 +4,7 @@ Makes your crafts actually break apart where they hit.
 
 <picture><source type="image/avif" srcset="src/Fragmentation/img/fragmentation-crash.avif"><img alt="A rocket crashing along the runway" src="src/Fragmentation/img/fragmentation-crash.webp"></picture>
 
-**Download:** [0.10.4 (pre-release)](https://github.com/IshiakiZ/ksp-fragmentation/releases/latest) · [SpaceDock](https://spacedock.info/mod/4682)
+**Download:** [0.11.0 (pre-release)](https://github.com/IshiakiZ/ksp-fragmentation/releases/latest) · [SpaceDock](https://spacedock.info/mod/4682)
 
 | Without my mods | With my mods |
 | --- | --- |

@@ -124,7 +124,7 @@ namespace Fragmentation
             if (s.Worst > 0.35f) { Wreck w = Arm(v, now, true); w.riskUntil = Mathf.Max(w.riskUntil, now + 1.5f); }
             // (nothing goes while something not known of pushes on the craft, in its first seconds here, or right after it has come apart)
             if (s.knownFor < 0.08f || now - s.since < Strain.Settles || now - s.changed < 0.12f || now - gaveAt < 0.05f) return;
-            Strain.Link l = s.Goes(dt, Frag.Times(Frag.Tough), out bool wall);
+            Strain.Link l = s.Goes(dt, Frag.Times(Frag.Tough) * Frag.Times(Frag.Joints), out bool wall);
             if (l == null || l.part == null) return;
             Transform t = l.part.transform;
             Vector3 at = wall ? l.mid + l.axis * l.wallAt : l.at, way = wall ? l.axis : -l.way;
@@ -238,7 +238,7 @@ namespace Fragmentation
             chance += 0.35f * flame;
             // (the air itself is hot where a craft comes in from space: from 800 K on its skin, all of it at 1,300)
             chance += 0.4f * Mathf.Clamp01(((float)p.skinTemperature - 800f) / 500f);
-            return Mathf.Clamp(breathes ? chance : 0.6f * chance, 0f, 0.95f);
+            return Mathf.Clamp((breathes ? chance : 0.6f * chance) * Frag.Times(Frag.Burning), 0f, 0.95f);
         }
 
         /// <summary>Whether an engine of a craft burns within so far of a place: 1 if it does, 0 if not.</summary>

@@ -32,11 +32,11 @@ namespace Fragmentation
     /// </summary>
     public static class Frag
     {
-        public const string Version = "0.10.4";
+        public const string Version = "0.11.0";
 
         public static Mod Page;
         public static Toggle On, Fires, Heard, Spills, FarWrecks, Cabins, Struck, Holes, Stops, Mends, Stiff, Snaps;
-        public static Slider Slide, Tough, Most, Lasts;
+        public static Slider Slide, Tough, Joints, Burning, Most, Lasts;
         // (the fine details, on the page in Keystone's Advanced view; each as installed does what the mod did before them)
         public static Slider BitCount, EarthCount, SparkCount, Loudness;
 
@@ -64,7 +64,9 @@ namespace Fragmentation
             Page = Kit.Register("Fragmentation", Version, "Craft break apart when they crash.");
             On = Page.Toggle("on", "Fragmentation", true);
             Slide = Page.Slider("slide", "Slide distance", 1f, 0.3f, 3f, "", 2);
-            Tough = Page.Slider("tough", "Part strength", 1f, 0.3f, 3f, "", 2);
+            Tough = Page.Slider("tough", "Part strength", 1f, 0.2f, 5f, "x", 2);
+            Joints = Page.Slider("joints", "Joint strength", 1f, 0.2f, 5f, "x", 2);
+            Burning = Page.Slider("burning", "Fire chance", 1f, 0f, 3f, "x", 2);
             Most = Page.Slider("most", "Max pieces", 150f, 20f, 400f, "", 0);
             Lasts = Page.Slider("lasts", "Pieces last", 120f, 15f, 600f, " s", 0);
             Fine(true);
