@@ -867,6 +867,7 @@ namespace Fragmentation
             if (toPlan.Count > 0) { try { PlanAhead(); } catch (Exception) { } }
             Written();
             FixedTicks += System.Diagnostics.Stopwatch.GetTimestamp() - began;
+            Tell();
             if (Time.unscaledTime < reportAt) return;
             reportAt = Time.unscaledTime + 0.5f;
             int moving = 0;
@@ -875,6 +876,46 @@ namespace Fragmentation
                      (Piece.Count > 0 ? Piece.Count + " pieces of wreckage (" + moving + " moving), " + Bits.Count + " bits. " : "") +
                      (Broken + TornAway + Split + Burst > 0 ? "So far " + Broken + " parts broken up, " + TornAway + " torn away, " + Split + " tanks split, " + Burst + " gone up" + (CrewKilled > 0 ? ", " + CrewKilled + " of their crews killed with them." : ".") : "No crash yet.");
         }
+
+        // ---- (0.11.1) what Keystone's anonymous reports hear from this mod, of the players who send them: what broke (Keystone 0.14), whether anything of a wreck lies or flies
+        // about, and what it costs (0.18, asked for by name: an older Keystone has neither word).
+        static void Did(string what) { if (counts) try { Counted(Frag.Page, what); } catch (Exception) { counts = false; } }
+        static bool counts = true, asked;
+        static Action<bool?> showing;
+        static Action<string, double> measured;
+        float tellAt;
+        long toldTicks;
+        int toldFrame;
+
+        void Tell()
+        {
+            if (Frag.Page == null) return;
+            try
+            {
+                if (!asked)
+                {
+                    asked = true;
+                    System.Reflection.MethodInfo says = typeof(Keystone.Mod).GetProperty("Showing")?.GetSetMethod(), takes = typeof(Keystone.Mod).GetMethod("Measured", new[] { typeof(string), typeof(double) });
+                    if (says == null || takes == null) return;
+                    measured = (Action<string, double>)Delegate.CreateDelegate(typeof(Action<string, double>), Frag.Page, takes);
+                    showing = (Action<bool?>)Delegate.CreateDelegate(typeof(Action<bool?>), Frag.Page, says);
+                }
+                if (showing == null) return;
+                bool about = Piece.Count > 0 || Bits.Count > 0;
+                showing(about);
+                if (Time.unscaledTime < tellAt) return;
+                tellAt = Time.unscaledTime + 5f;
+                int frames = Time.frameCount - toldFrame;
+                if (about && frames > 0 && toldTicks > 0 && FixedTicks >= toldTicks)
+                {
+                    measured("pieces", Piece.Count);
+                    measured("processor ms", (FixedTicks - toldTicks) * 1000.0 / System.Diagnostics.Stopwatch.Frequency / frames);
+                }
+                toldTicks = FixedTicks; toldFrame = Time.frameCount;
+            }
+            catch (Exception) { showing = null; }
+        }
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)] static void Counted(Keystone.Mod page, string what) => page?.Happened(what);
 
         static void Remember(Wreck w)
         {
@@ -1916,7 +1957,7 @@ namespace Fragmentation
                 Vector3 at = JoinedAt(p, p.parent);
                 if (hull.HeldAt(at, reach) < 0.25f)
                 {
-                    TornAway++;
+                    TornAway++; Did("a part torn away");
                     Note(Name(h) + " is torn away from " + (p.parent.partInfo != null ? p.parent.partInfo.title : "the part it hung from"));
                     // (the skin round the join torn through: a quarter of the part's skin, at most 3 m², about eight panels of a
                     // full-size tank, as loud as a tear gets nearly; a small part's less)
@@ -1933,7 +1974,7 @@ namespace Fragmentation
                 if (child == null) continue;
                 Vector3 at = JoinedAt(p, child);
                 if (hull.HeldAt(at, reach) >= 0.25f) continue;
-                TornAway++;
+                TornAway++; Did("a part torn away");
                 Note((child.partInfo != null ? child.partInfo.title : "a part") + " is torn away from " + Name(h));
                 long td = Prof.Now;
                 Parting(child);
@@ -2256,7 +2297,7 @@ namespace Fragmentation
         {
             Part p = h.part;
             h.leaking = true;
-            Split++;
+            Split++; Did("a tank split");
             Vector3 c = h.touches > 0 ? h.point / h.touches : p.transform.position;
             Vector3 out_ = c - p.transform.position;
             if (out_.sqrMagnitude < 1e-4f) out_ = Random.onUnitSphere;
@@ -2432,7 +2473,7 @@ namespace Fragmentation
             bool breathes = Breathes(p), oxidiser = Oxidiser(p) > 1.0;
             bool fuelOnly = BurstByPropellant && contents == FuelOnly;
             float burstSpeed = BurstByPropellant ? BurstSpeedOf(h, contents, fuel) : 0f;
-            Burst++;
+            Burst++; Did("a tank gone up");
             long t = Prof.Now;
             try
             {
@@ -2632,7 +2673,7 @@ namespace Fragmentation
             h.gone = true;
             Part p = h.part;
             if (p == null || p.State == PartStates.DEAD) return;
-            Broken++;
+            Broken++; Did("a part broken up");
             double fuel = Propellant(p);
             bool burns = fuel > 20.0;
             float violence = Mathf.Clamp(h.damage - 1f, 0f, 4f);
@@ -2777,7 +2818,7 @@ namespace Fragmentation
             h.why = cause == 3 ? "heat" : cause == 4 ? "pressure" : cause == 5 ? "too many g" : "a weapon";
             if (!h.planAsked) { h.planAsked = true; try { h.plan = HullPlan.For(p); } catch (Exception) { h.plan = null; } }
             Warm(p.vessel);
-            Broken++;
+            Broken++; Did("a part broken up");
             wrecks.TryGetValue(p.vessel, out Wreck w);
             double fuel = Propellant(p);
             bool burns = fuel > 20.0, solid = burns && Propellant(p, true) > fuel * 0.5;

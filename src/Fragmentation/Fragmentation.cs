@@ -32,7 +32,7 @@ namespace Fragmentation
     /// </summary>
     public static class Frag
     {
-        public const string Version = "0.11.0";
+        public const string Version = "0.11.1";
 
         public static Mod Page;
         public static Toggle On, Fires, Heard, Spills, FarWrecks, Cabins, Struck, Holes, Stops, Mends, Stiff, Snaps;
